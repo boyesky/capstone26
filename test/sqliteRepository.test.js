@@ -120,4 +120,38 @@ describe('SQLite repository', () => {
       repo.close();
     }
   });
+
+  it('reserveSeats takes seats only while room exists, and releaseSeats gives them back', async () => {
+    const repo = createSqliteRepository();
+    try {
+      await repo.createEvent({
+        id: 'evt-1',
+        organizerId: 'org-1',
+        title: 'Show',
+        city: 'Lagos',
+        venue: '',
+        startsAt: '2026-12-05T19:00:00Z',
+        status: 'published',
+      });
+      await repo.createTier({
+        id: 'tier-1',
+        eventId: 'evt-1',
+        name: 'General',
+        priceCents: 1000,
+        capacity: 2,
+        sold: 0,
+      });
+
+      const first = await repo.reserveSeats('tier-1', 2);
+      assert.equal(first.sold, 2);
+
+      const second = await repo.reserveSeats('tier-1', 1);
+      assert.equal(second, null);
+
+      const released = await repo.releaseSeats('tier-1', 1);
+      assert.equal(released.sold, 1);
+    } finally {
+      repo.close();
+    }
+  });
 });

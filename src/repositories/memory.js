@@ -50,6 +50,20 @@ export function createMemoryRepository() {
       return { ...record };
     },
 
+    async reserveSeats(tierId, quantity) {
+      const tier = tiers.get(tierId);
+      if (!tier || tier.sold + quantity > tier.capacity) return null;
+      tier.sold += quantity;
+      return { ...tier };
+    },
+
+    async releaseSeats(tierId, quantity) {
+      const tier = tiers.get(tierId);
+      if (!tier || tier.sold < quantity) return null;
+      tier.sold -= quantity;
+      return { ...tier };
+    },
+
     async createBooking(booking) {
       const record = { ...booking };
       bookings.set(record.reference, record);
