@@ -63,6 +63,12 @@ export function createSqliteRepository({ path = ':memory:' } = {}) {
     updateTier: db.prepare(
       'UPDATE ticket_tiers SET name = ?, price_cents = ?, capacity = ?, sold = ? WHERE id = ?',
     ),
+    reserveSeats: db.prepare(
+      'UPDATE ticket_tiers SET sold = sold + ? WHERE id = ? AND sold + ? <= capacity',
+    ),
+    releaseSeats: db.prepare(
+      'UPDATE ticket_tiers SET sold = sold - ? WHERE id = ? AND sold >= ?',
+    ),
     insertBooking: db.prepare(
       'INSERT INTO bookings (id, reference, user_id, tier_id, quantity, amount_cents, status, created_at, paid_at, cancelled_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ),
@@ -144,6 +150,18 @@ export function createSqliteRepository({ path = ':memory:' } = {}) {
       );
       if (result.changes === 0) return null;
       return mapTier(statements.selectTierById.get(tier.id));
+    },
+
+    async reserveSeats(tierId, quantity) {
+      const result = statements.reserveSeats.run(quantity, tierId, quantity);
+      if (result.changes === 0) return null;
+      return mapTier(statements.selectTierById.get(tierId));
+    },
+
+    async releaseSeats(tierId, quantity) {
+      const result = statements.releaseSeats.run(quantity, tierId, quantity);
+      if (result.changes === 0) return null;
+      return mapTier(statements.selectTierById.get(tierId));
     },
 
     async createBooking(booking) {

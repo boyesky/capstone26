@@ -1,7 +1,7 @@
 import { assertTransition } from '../domain/bookingStateMachine.js';
 import { DomainError } from '../domain/errors.js';
 import { newId, referenceCode } from '../domain/ids.js';
-import { assertSeatsAvailable, requireQuantity, requireText } from '../domain/validation.js';
+import { requireQuantity, requireText, soldOutError } from '../domain/validation.js';
 
 function requireUser(userId) {
   if (typeof userId !== 'string' || !userId.trim()) {
@@ -34,26 +34,33 @@ export function createBookingService({ repository, paymentGateway }) {
         throw new DomainError('INVALID_STATE', 'Event is not open for booking');
       }
 
-      assertSeatsAvailable(tier, validQuantity);
-      tier.sold += validQuantity;
-      await repository.updateTier(tier);
+      const reservedTier = await repository.reserveSeats(tier.id, validQuantity);
+      if (!reservedTier) {
+        const currentTier = (await repository.findTierById(tier.id)) ?? tier;
+        throw soldOutError(currentTier);
+      }
 
-      let reference;
-      do {
-        reference = referenceCode();
-      } while (await repository.findBookingByReference(reference));
+      try {
+        let reference;
+        do {
+          reference = referenceCode();
+        } while (await repository.findBookingByReference(reference));
 
-      const booking = {
-        id: newId(),
-        reference,
-        userId: actor,
-        tierId: tier.id,
-        quantity: validQuantity,
-        amountCents: tier.priceCents * validQuantity,
-        status: 'pending',
-        createdAt: new Date().toISOString(),
-      };
-      return repository.createBooking(booking);
+        const booking = {
+          id: newId(),
+          reference,
+          userId: actor,
+          tierId: tier.id,
+          quantity: validQuantity,
+          amountCents: reservedTier.priceCents * validQuantity,
+          status: 'pending',
+          createdAt: new Date().toISOString(),
+        };
+        return await repository.createBooking(booking);
+      } catch (error) {
+        await repository.releaseSeats(tier.id, validQuantity);
+        throw error;
+      }
     },
 
     async payForBooking({ userId, reference, paymentToken }) {
@@ -85,11 +92,7 @@ export function createBookingService({ repository, paymentGateway }) {
         throw new DomainError('INVALID_STATE', 'Only pending bookings can be cancelled');
       }
 
-      const tier = await repository.findTierById(booking.tierId);
-      if (tier) {
-        tier.sold -= booking.quantity;
-        await repository.updateTier(tier);
-      }
+      await repository.releaseSeats(booking.tierId, booking.quantity);
 
       booking.status = 'cancelled';
       booking.cancelledAt = new Date().toISOString();
