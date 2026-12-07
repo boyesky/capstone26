@@ -1,4 +1,5 @@
-import { acceptWaitlistOffer, cancelBooking, getMyWaitlist, getRefundPreview, listBookings, pay } from '../api.js';
+import { acceptWaitlistOffer, cancelBooking, getRefundPreview, listBookings, listMyWaitlist, pay } from '../api.js';
+import { drawQr } from '../qr.js';
 import { getSession, renderNav } from '../session.js';
 import { clear, el, formatDate, formatPrice } from '../ui.js';
 
@@ -214,6 +215,31 @@ function renderBookings(bookings) {
       ? `${booking.eventTitle} — ${booking.tierName ?? ''}`
       : `Booking ${booking.reference}`;
 
+    // Build 9: every PAID booking shows its signed QR code for the door.
+    // The code carries only the booking reference + issued-at time.
+    let qrArea = null;
+    if (booking.status === 'paid' && booking.ticketToken) {
+      let canvas = el('canvas', { className: 'ticket-qr' });
+      canvas.setAttribute('role', 'img');
+      canvas.setAttribute('aria-label', `QR code for booking ${booking.reference}`);
+      try {
+        drawQr(canvas, booking.ticketToken, { scale: 6, margin: 2 });
+      } catch {
+        canvas = null;
+      }
+      qrArea = canvas
+        ? el('div', { className: 'ticket-qr-wrap' }, [
+            el('p', { className: 'meta', textContent: 'Show this QR code at the door' }),
+            canvas,
+          ])
+        : el('p', { className: 'meta', textContent: 'QR code unavailable for this booking' });
+    } else if (booking.status === 'checked_in') {
+      qrArea = el('p', {
+        className: 'meta',
+        textContent: booking.checkedInAt ? `Checked in at ${formatDate(booking.checkedInAt)}` : 'Checked in',
+      });
+    }
+
     bookingsEl.appendChild(
       el('li', { className: 'tier' }, [
         el('h2', { textContent: title }),
@@ -237,6 +263,7 @@ function renderBookings(bookings) {
               textContent: `Refunded: ${formatPrice(booking.refundCents ?? 0)}`,
             })
           : null,
+        qrArea,
         ...actions,
         cardError,
       ]),
@@ -265,7 +292,7 @@ async function loadBookings() {
     renderBookings(bookings);
     let entries = [];
     try {
-      ({ entries } = await getMyWaitlist());
+      ({ entries } = await listMyWaitlist());
     } catch {
       entries = [];
     }

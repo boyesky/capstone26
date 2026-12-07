@@ -92,7 +92,8 @@ label {
   font-weight: 600;
 }
 input,
-select {
+select,
+textarea {
   font: inherit;
   padding: 8px 10px;
   border: 1px solid var(--muted);
@@ -232,4 +233,26 @@ button:disabled {
 }
 .refund-preview-text {
   font-weight: 600;
+}
+.ticket-qr-wrap {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  margin-top: 8px;
+}
+.ticket-qr {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px;
+}
+.scanner-video {
+  margin-top: 16px;
+  max-width: 100%;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+.checkin-result {
+  color: var(--green);
+  font-weight: 700;
 }

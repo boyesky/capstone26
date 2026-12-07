@@ -18,7 +18,7 @@ function collectRefs(node, refs = []) {
 describe('OpenAPI document', () => {
   const router = new Router();
   registerAuthRoutes(router, { authService: {} });
-  registerApiRoutes(router, { eventService: {}, bookingService: {}, waitlistService: {} });
+  registerApiRoutes(router, { eventService: {}, bookingService: {}, waitlistService: {}, checkinService: {} });
 
   it('documents only API routes that exist in the router', () => {
     for (const [openApiPath, methods] of Object.entries(OPENAPI_SPEC.paths)) {
@@ -30,7 +30,7 @@ describe('OpenAPI document', () => {
     }
   });
 
-  it('documents every Build 7 API route', () => {
+  it('documents every Build 7-9 API route', () => {
     const expectedRoutes = [
       ['get', '/health'],
       ['post', '/api/auth/signup'],
@@ -54,6 +54,7 @@ describe('OpenAPI document', () => {
       ['get', '/api/waitlist/offer'],
       ['post', '/api/waitlist/accept'],
       ['post', '/api/waitlist/{id}/accept'],
+      ['post', '/api/checkin'],
     ];
 
     for (const [method, path] of expectedRoutes) {

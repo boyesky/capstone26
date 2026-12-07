@@ -13,7 +13,22 @@ export function createMemoryRepository() {
       ...booking,
       refundCents: booking.refundCents ?? 0,
       expiresAt: booking.expiresAt ?? null,
+      checkedInAt: booking.checkedInAt ?? null,
     };
+  }
+
+  // Atomic door claim: synchronous check-and-set paid -> checked_in (with an
+  // optional event restriction), mirroring the SQLite single UPDATE.
+  function checkInBooking(reference, checkedInAt, eventId) {
+    const current = bookings.get(reference);
+    if (!current || current.status !== 'paid') return null;
+    if (eventId) {
+      const tier = tiers.get(current.tierId);
+      if (!tier || tier.eventId !== eventId) return null;
+    }
+    const record = { ...current, status: 'checked_in', checkedInAt };
+    bookings.set(reference, record);
+    return { ...record };
   }
 
   function normalizeWaitlistEntry(entry) {
@@ -67,6 +82,10 @@ export function createMemoryRepository() {
     async findUserById(id) {
       const record = users.get(id);
       return record ? { ...record } : null;
+    },
+
+    async hasUserWithRole(role) {
+      return [...users.values()].some((user) => user.role === role);
     },
 
     async createEvent(event) {
@@ -172,6 +191,8 @@ export function createMemoryRepository() {
     // The Build 8 exactly-once guard (see compareAndSetBookingStatus above).
     compareAndSetBookingStatus,
     transitionBookingStatus: compareAndSetBookingStatus,
+    checkInBooking,
+    atomicallyCheckInBooking: checkInBooking,
 
     async createWaitlistEntry(entry) {
       const record = normalizeWaitlistEntry(entry);

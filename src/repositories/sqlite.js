@@ -51,6 +51,7 @@ function mapBooking(row) {
   };
   if (row.paid_at !== null) booking.paidAt = row.paid_at;
   if (row.cancelled_at !== null) booking.cancelledAt = row.cancelled_at;
+  if (row.checked_in_at !== null && row.checked_in_at !== undefined) booking.checkedInAt = row.checked_in_at;
   booking.refundCents = row.refund_cents ?? 0;
   booking.expiresAt = row.expires_at ?? null;
   return booking;
@@ -81,6 +82,7 @@ export function createSqliteRepository({ path = ':memory:' } = {}) {
     ),
     selectUserByEmail: db.prepare('SELECT * FROM users WHERE LOWER(email) = LOWER(?)'),
     selectUserById: db.prepare('SELECT * FROM users WHERE id = ?'),
+    selectUserByRole: db.prepare('SELECT * FROM users WHERE role = ? LIMIT 1'),
     insertEvent: db.prepare(
       'INSERT INTO events (id, organizer_id, title, city, venue, starts_at, status) VALUES (?, ?, ?, ?, ?, ?, ?)',
     ),
@@ -105,19 +107,28 @@ export function createSqliteRepository({ path = ':memory:' } = {}) {
       'UPDATE ticket_tiers SET sold = sold - ? WHERE id = ? AND sold >= ?',
     ),
     insertBooking: db.prepare(
-      'INSERT INTO bookings (id, reference, user_id, tier_id, quantity, amount_cents, status, created_at, paid_at, cancelled_at, refund_cents, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO bookings (id, reference, user_id, tier_id, quantity, amount_cents, status, created_at, paid_at, cancelled_at, refund_cents, expires_at, checked_in_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ),
     selectBookingByReference: db.prepare('SELECT * FROM bookings WHERE reference = ?'),
     selectBookingsByUser: db.prepare('SELECT * FROM bookings WHERE user_id = ? ORDER BY created_at DESC'),
     selectBookingsByStatus: db.prepare('SELECT * FROM bookings WHERE status = ? ORDER BY created_at'),
     selectAllBookings: db.prepare('SELECT * FROM bookings ORDER BY created_at'),
     updateBooking: db.prepare(
-      'UPDATE bookings SET status = ?, paid_at = ?, cancelled_at = ?, refund_cents = ?, expires_at = ? WHERE reference = ?',
+      'UPDATE bookings SET status = ?, paid_at = ?, cancelled_at = ?, refund_cents = ?, expires_at = ?, checked_in_at = ? WHERE reference = ?',
     ),
     // Compare-and-set on status: the row changes only if it is still in the
     // expected status. changes === 0 means another request already moved it.
     compareAndSetBookingStatus: db.prepare(
-      'UPDATE bookings SET status = ?, paid_at = ?, cancelled_at = ?, refund_cents = ?, expires_at = ? WHERE reference = ? AND status = ?',
+      'UPDATE bookings SET status = ?, paid_at = ?, cancelled_at = ?, refund_cents = ?, expires_at = ?, checked_in_at = ? WHERE reference = ? AND status = ?',
+    ),
+    // The door claim (Build 9): ONE atomic UPDATE paid -> checked_in. Two
+    // simultaneous scans run this same statement; SQLite serialises them, so
+    // exactly one changes a row and is admitted.
+    checkInBooking: db.prepare(
+      "UPDATE bookings SET status = 'checked_in', checked_in_at = ? WHERE reference = ? AND status = 'paid'",
+    ),
+    checkInBookingForEvent: db.prepare(
+      "UPDATE bookings SET status = 'checked_in', checked_in_at = ? WHERE reference = ? AND status = 'paid' AND tier_id IN (SELECT id FROM ticket_tiers WHERE event_id = ?)",
     ),
     insertWaitlistEntry: db.prepare(
       'INSERT INTO waitlist_entries (id, tier_id, user_id, quantity, status, created_at, offered_at, expires_at, booking_reference) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -173,6 +184,10 @@ export function createSqliteRepository({ path = ':memory:' } = {}) {
 
     async findUserById(id) {
       return mapUser(statements.selectUserById.get(id));
+    },
+
+    async hasUserWithRole(role) {
+      return statements.selectUserByRole.get(role) !== undefined;
     },
 
     async createEvent(event) {
@@ -273,6 +288,7 @@ export function createSqliteRepository({ path = ':memory:' } = {}) {
         booking.cancelledAt ?? null,
         booking.refundCents ?? 0,
         booking.expiresAt ?? null,
+        booking.checkedInAt ?? null,
       );
       return mapBooking(statements.selectBookingByReference.get(booking.reference));
     },
@@ -300,6 +316,7 @@ export function createSqliteRepository({ path = ':memory:' } = {}) {
         booking.cancelledAt ?? null,
         booking.refundCents ?? 0,
         booking.expiresAt ?? null,
+        booking.checkedInAt ?? null,
         booking.reference,
       );
       if (result.changes === 0) return null;
@@ -320,9 +337,21 @@ export function createSqliteRepository({ path = ':memory:' } = {}) {
         next.cancelledAt ?? null,
         next.refundCents ?? 0,
         next.expiresAt ?? null,
+        next.checkedInAt ?? null,
         reference,
         expectedStatus,
       );
+      if (result.changes === 0) return null;
+      return mapBooking(statements.selectBookingByReference.get(reference));
+    },
+
+    // Single atomic UPDATE paid -> checked_in (optionally restricted to one
+    // event via its tier). Returns the checked-in booking, or null when the
+    // booking is not currently a paid booking for that event.
+    async checkInBooking(reference, checkedInAt, eventId) {
+      const result = eventId
+        ? statements.checkInBookingForEvent.run(checkedInAt, reference, eventId)
+        : statements.checkInBooking.run(checkedInAt, reference);
       if (result.changes === 0) return null;
       return mapBooking(statements.selectBookingByReference.get(reference));
     },

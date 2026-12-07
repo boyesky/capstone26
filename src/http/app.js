@@ -5,6 +5,7 @@ import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DomainError } from '../domain/errors.js';
 import { Router } from './router.js';
+import { SECURITY_HEADERS } from './securityHeaders.js';
 
 const DEFAULT_PUBLIC_DIRECTORY = fileURLToPath(new URL('../../public/', import.meta.url));
 const CONTENT_TYPES = {
@@ -41,15 +42,27 @@ const STATUS_BY_CODE = {
   NOT_SOLD_OUT: 409,
   ALREADY_ON_WAITLIST: 409,
   OFFER_EXPIRED: 409,
+  INVALID_TICKET: 401,
+  ALREADY_CHECKED_IN: 409,
+  WRONG_EVENT: 409,
+  RATE_LIMITED: 429,
+  TICKET_SECRET_NOT_CONFIGURED: 500,
 };
 
 function sendJson(response, status, body) {
-  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+  response.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    ...SECURITY_HEADERS,
+  });
   response.end(JSON.stringify(body));
 }
 
-function sendError(response, status, code, message) {
-  sendJson(response, status, { error: { code, message } });
+function sendError(response, status, code, message, details) {
+  const error = { code, message };
+  if (details && typeof details === 'object' && Object.keys(details).length > 0) {
+    error.details = details;
+  }
+  sendJson(response, status, { error });
 }
 
 async function readJsonBody(request) {
@@ -106,6 +119,7 @@ async function servePublicFile(response, pathname, publicDirectory, method) {
     response.writeHead(200, {
       'content-length': fileStats.size,
       'content-type': CONTENT_TYPES[extname(realFile).toLowerCase()] ?? 'application/octet-stream',
+      ...SECURITY_HEADERS,
     });
     if (method === 'HEAD') {
       response.end();
@@ -154,7 +168,7 @@ export function createAppServer({ router = new Router(), publicDirectory = DEFAU
         return;
       }
       if (error instanceof DomainError) {
-        sendError(response, STATUS_BY_CODE[error.code] ?? 400, error.code, error.message);
+        sendError(response, STATUS_BY_CODE[error.code] ?? 400, error.code, error.message, error.details);
         return;
       }
       sendError(response, 500, 'INTERNAL_ERROR', 'An unexpected error occurred');

@@ -1,11 +1,12 @@
 import { getToken } from './session.js';
 
 export class ApiError extends Error {
-  constructor(code, message, status) {
+  constructor(code, message, status, details) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
     this.status = status;
+    this.details = details;
   }
 }
 
@@ -29,16 +30,16 @@ async function request(path, { method = 'GET', body } = {}) {
   if (!response.ok) {
     const code = payload?.error?.code ?? 'REQUEST_FAILED';
     const message = payload?.error?.message ?? `Request failed (${response.status})`;
-    throw new ApiError(code, message, response.status);
+    throw new ApiError(code, message, response.status, payload?.error?.details);
   }
 
   return payload;
 }
 
-export function signup({ name, email, password, role }) {
+export function signup({ name, email, password, role, staffSecret }) {
   return request('/api/auth/signup', {
     method: 'POST',
-    body: { name, email, password, role },
+    body: { name, email, password, role, staffSecret },
   });
 }
 
@@ -150,5 +151,12 @@ export function acceptWaitlistOffer({ tierId, offerId } = {}) {
   return request('/api/waitlist/accept', {
     method: 'POST',
     body: { tierId, offerId },
+  });
+}
+
+export function checkIn({ token, code, eventId } = {}) {
+  return request('/api/checkin', {
+    method: 'POST',
+    body: { token: token ?? code, eventId },
   });
 }

@@ -1,5 +1,6 @@
 import { TOKEN_SECRET } from '../config.js';
 import { DomainError } from '../domain/errors.js';
+import { clientIp, createCheckinRateLimiter } from '../lib/rateLimit.js';
 import { requireRole, requireUser } from './guards.js';
 import { OPENAPI_SPEC } from './openapi.js';
 
@@ -25,8 +26,18 @@ function optionalUser(request, secret) {
 
 export function registerApiRoutes(
   router,
-  { eventService, bookingService, waitlistService, seatService, tokenSecret = TOKEN_SECRET },
+  {
+    eventService,
+    bookingService,
+    waitlistService,
+    seatService,
+    checkinService,
+    checkinRateLimiter,
+    tokenSecret = TOKEN_SECRET,
+    clock,
+  },
 ) {
+  const checkinLimiter = checkinRateLimiter ?? createCheckinRateLimiter({ clock });
   router.get('/openapi.json', () => ({ status: 200, body: OPENAPI_SPEC }));
 
   router.post('/api/events', async ({ request, body }) => {
@@ -193,6 +204,38 @@ export function registerApiRoutes(
       offerId: payload.offerId ?? payload.id,
     });
     return { status: 200, body: { booking: result.booking, offer: result.offer, entry: result.entry } };
+  });
+
+  // Build 9: staff check-in. Rate-limited per IP, staff role only; the
+  // service verifies the signed ticket and claims admission atomically.
+  router.post('/api/checkin', async ({ request, body }) => {
+    if (typeof checkinLimiter.assertAllowed === 'function') {
+      checkinLimiter.assertAllowed(clientIp(request));
+    }
+    const user = requireRole(requireUser(request, { secret: tokenSecret }), 'staff');
+    if (!checkinService) throw new DomainError('NOT_FOUND', 'Check-in is not available');
+    const payload =
+      typeof body === 'string'
+        ? { token: body }
+        : body && typeof body === 'object' && !Array.isArray(body)
+          ? body
+          : {};
+    const result = await checkinService.checkIn({
+      userId: user.id,
+      role: user.role,
+      token: payload.token ?? payload.code ?? payload.ticketToken ?? payload.qr,
+      eventId: payload.eventId,
+    });
+    return {
+      status: 200,
+      body: {
+        admitted: true,
+        booking: result.booking,
+        checkedInAt: result.checkedInAt,
+        eventId: result.eventId,
+        eventTitle: result.eventTitle,
+      },
+    };
   });
 
   router.post('/api/waitlist/:id/accept', async ({ request, params, body }) => {

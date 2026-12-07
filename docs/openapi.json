@@ -3,7 +3,7 @@
   "info": {
     "title": "Event Ticketing API",
     "version": "0.2.0",
-    "description": "Build 8 REST API with authentication, roles, SQLite persistence, atomic seat reservation, refund-by-policy cancellation, timed waitlist offers, and hold expiry."
+    "description": "Build 9 REST API with authentication, roles, SQLite persistence, atomic seat reservation, refund-by-policy cancellation, timed waitlist offers, hold expiry, and signed-QR staff check-in."
   },
   "servers": [
     {
@@ -316,6 +316,17 @@
           "expiresAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "checkedInAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ticketToken": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Signed QR ticket payload (reference + issued-at only); present for paid bookings returned to their owner."
           }
         }
       },
@@ -2076,6 +2087,131 @@
           },
           "409": {
             "description": "OFFER_EXPIRED after the offer deadline",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/checkin": {
+      "post": {
+        "summary": "Check in a ticket by its signed QR code (staff only)",
+        "description": "Verifies the HMAC-signed ticket token (payload: booking reference + issued-at only), then atomically transitions the booking paid -> checked_in in a single UPDATE, so simultaneous scans admit exactly one person. Forged codes are INVALID_TICKET; a repeat scan is ALREADY_CHECKED_IN with the first-used time in error.details. Optionally restrict to one event with eventId (WRONG_EVENT otherwise).",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token"
+                ],
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "description": "Contents of the ticket QR code (aliases: code, ticketToken, qr)"
+                  },
+                  "eventId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Optional: only admit tickets for this event"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ticket admitted and checked in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "booking",
+                    "checkedInAt"
+                  ],
+                  "properties": {
+                    "booking": {
+                      "$ref": "#/components/schemas/Booking"
+                    },
+                    "checkedInAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "admitted": {
+                      "type": "boolean"
+                    },
+                    "eventId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "eventTitle": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing/invalid staff token, or INVALID_TICKET for a forged code",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Staff role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ticket booking not recognised",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ALREADY_CHECKED_IN (duplicate scan), WRONG_EVENT, or booking cancelled/refunded/not paid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many check-in attempts from this IP",
             "content": {
               "application/json": {
                 "schema": {

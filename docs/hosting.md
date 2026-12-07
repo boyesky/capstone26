@@ -1,0 +1,69 @@
+# Hosting guide
+
+How to deploy this app so it keeps working — and keeps its data — after you
+deploy it. Read this before putting the site on a public URL.
+
+## The short version
+
+- **One instance only**, behind HTTPS, with `TOKEN_SECRET` and
+  `TICKET_TOKEN_SECRET` set, a **persistent disk** for the SQLite file, and
+  a recent Node 22.x. Start it with `npm start` (which refuses to boot
+  without the two secrets). Nothing else is required; there are no
+  dependencies to install.
+
+## Runtime
+
+| Requirement | Value | Why |
+|---|---|---|
+| Node | 22.x (latest patch) or 23.x | Uses `node:sqlite` (experimental). The start script passes `--experimental-sqlite`, which early 22.13 builds need; pin a current 22.x to be safe. |
+| Start command | `npm start` | Loads `.env` if present (`--env-file-if-exists`), then runs `src/server.js`. |
+| Port | `$PORT` (default 3000) | Already wired for PaaS-style hosts. |
+| Instances | **exactly 1** | SQLite file + in-memory rate limiter + the `setInterval` maintenance job assume a single process. |
+| Health check | `GET /health` | Use it as the platform health endpoint. |
+
+## Environment variables (see `.env.example`)
+
+| Variable | Required | Notes |
+|---|---|---|
+| `TOKEN_SECRET` | **yes** | Signs login tokens. No default — the server will not start without it. Long random value, unique per deployment. |
+| `TICKET_TOKEN_SECRET` | **yes for `npm start`** | Signs QR ticket codes. Different value from `TOKEN_SECRET`. Without it the server refuses to boot rather than silently issuing no QR codes. |
+| `DATABASE_PATH` | in production | Path to the SQLite file **on persistent storage**. Default `data/ticketing.db` is fine locally, fatal on an ephemeral host filesystem (data lost on every redeploy/restart). `:memory:` warns at startup for a reason. |
+| `STAFF_CREATION_SECRET` | recommended | When set, staff accounts can only be created by presenting this secret at signup. When unset, only the first-ever staff signup succeeds (bootstrap) so a stranger who finds the URL first can't become staff after you. Set it before sharing a production URL. |
+| `TRUST_PROXY` | behind a proxy | Set `true` only if your proxy overwrites `X-Forwarded-For`. Then rate limiting keys on the real client IP. Leave unset if the proxy doesn't strip client-supplied headers (otherwise anyone can spoof an IP to dodge limits) — but know that all clients then share the proxy's bucket. |
+| `PORT` | host-dependent | Most PaaS inject this. |
+
+Local development: `cp .env.example .env`, fill in the two secrets (the
+first staff bootstrap works without `STAFF_CREATION_SECRET`), `npm start`.
+
+## Data and persistence
+
+- The database is one SQLite file (+ `-wal`/`-shm` side files while running).
+  Back it up by copying those files while the server is stopped, or use
+  your host's volume snapshots. There is no built-in backup.
+- Schema migrations run automatically on boot (columns are added to older
+  databases), so deploys don't need a migration step.
+- Scaling past one instance means leaving SQLite for a client-server
+  database — not a config change.
+
+## HTTPS
+
+- Terminate TLS at your host/reverse proxy and forward plain HTTP only to
+  the app. Required for: login tokens travelling safely, and camera-based
+  check-in (browsers refuse camera access on insecure origins; pasting a
+  code still works over HTTP, but don't rely on that).
+- The app sends `Strict-Transport-Security` (honoured only over HTTPS, so
+  it's harmless in local development), the CSP, `nosniff`, and
+  `Referrer-Policy` on every response.
+
+## Known limitations (accepted for a capstone demo)
+
+- Organizer self-signup is open (anyone can become an organizer and publish
+  events) — fine for a class demo, needs an approval step for a real public
+  service. Staff signup is gated as described above.
+- Login tokens live in `localStorage`; secure httpOnly cookies would be the
+  production step.
+- Rate limiting is in-memory (resets on restart, per process).
+- Payments are simulated by the mock gateway; no real money moves.
+- No email verification, password reset, or account deletion flows.
+
+See `docs/security-checklist.md` for the full protections/gaps list.

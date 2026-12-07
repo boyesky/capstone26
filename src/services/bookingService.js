@@ -1,10 +1,11 @@
-import { HOLD_DURATION_MS } from '../config.js';
+import { HOLD_DURATION_MS, TICKET_TOKEN_SECRET } from '../config.js';
 import { assertTransition } from '../domain/bookingStateMachine.js';
 import { DomainError } from '../domain/errors.js';
 import { newId, referenceCode } from '../domain/ids.js';
 import { calculateRefund, calculateRefundDetails } from '../domain/refundPolicy.js';
 import { requireQuantity, requireText, soldOutError } from '../domain/validation.js';
 import { nowDate, nowISO, nowMs, toMs } from '../lib/clock.js';
+import { signTicketToken } from '../lib/ticketToken.js';
 import { createSeatService } from './seatService.js';
 
 function requireUserId(userId) {
@@ -46,8 +47,27 @@ export function createBookingService({
   waitlistService,
   holdDurationMs,
   holdMs,
+  ticketTokenSecret = TICKET_TOKEN_SECRET,
+  ticketSecret,
 }) {
   const holdMsValue = holdDurationMs ?? holdMs ?? HOLD_DURATION_MS;
+  const ticketSecretValue = ticketSecret ?? ticketTokenSecret;
+
+  // Signed QR payload for a paid booking: only { ref, iat } inside the token,
+  // issued at the paid-at time so re-fetching "My tickets" yields the same code.
+  function issueTicketToken(booking) {
+    if (!ticketSecretValue) return null;
+    if (booking.status !== 'paid' && booking.status !== 'checked_in') return null;
+    try {
+      const issuedAtMs = toMs(booking.paidAt ?? booking.createdAt);
+      return signTicketToken(booking.reference, {
+        secret: ticketSecretValue,
+        iatSeconds: Math.floor(issuedAtMs / 1000),
+      });
+    } catch {
+      return null;
+    }
+  }
   // The seat service offers freed seats to the waitlist. It is stateless
   // (all state lives in the repository), so building a default one here is
   // safe for callers that still construct this service the Build 4 way.
@@ -157,7 +177,7 @@ export function createBookingService({
       if (!paid) {
         throw new DomainError('BOOKING_EXPIRED', 'This booking hold has expired');
       }
-      return paid;
+      return { ...paid, ticketToken: issueTicketToken(paid) };
     },
 
     // What cancelling would refund, shown to the user BEFORE they confirm.
@@ -262,7 +282,8 @@ export function createBookingService({
     },
 
     async getBooking({ userId, reference }) {
-      return getOwnedBooking(repository, reference, userId);
+      const booking = await getOwnedBooking(repository, reference, userId);
+      return { ...booking, ticketToken: issueTicketToken(booking) };
     },
 
     async listUserBookings(userId) {
@@ -274,6 +295,7 @@ export function createBookingService({
           const event = tier ? await repository.findEventById(tier.eventId) : null;
           return {
             ...booking,
+            ticketToken: issueTicketToken(booking),
             tierName: tier?.name ?? null,
             eventId: event?.id ?? null,
             eventTitle: event?.title ?? null,

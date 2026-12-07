@@ -8,6 +8,7 @@ import { createSqliteRepository } from './repositories/sqlite.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { createAuthService } from './services/authService.js';
 import { createBookingService } from './services/bookingService.js';
+import { createCheckinService } from './services/checkinService.js';
 import { createEventService } from './services/eventService.js';
 import { createSeatService } from './services/seatService.js';
 import { createWaitlistService } from './services/waitlistService.js';
@@ -17,9 +18,20 @@ import {
   MAINTENANCE_INTERVAL_MS,
   OFFER_DURATION_MS,
   PORT,
+  STAFF_CREATION_SECRET,
+  TICKET_TOKEN_SECRET,
   TOKEN_SECRET,
   TOKEN_TTL_SECONDS,
 } from './config.js';
+
+function requireTokenSecret(tokenSecret) {
+  if (!tokenSecret) {
+    throw new Error(
+      'TOKEN_SECRET is required: set a long random TOKEN_SECRET environment variable (see .env.example / docs/hosting.md) — there is intentionally no default',
+    );
+  }
+  return tokenSecret;
+}
 
 export function createTicketingServer({
   repository = createSqliteRepository(),
@@ -30,8 +42,13 @@ export function createTicketingServer({
   holdDurationMs = HOLD_DURATION_MS,
   offerDurationMs = OFFER_DURATION_MS,
   maintenanceIntervalMs,
+  ticketTokenSecret = TICKET_TOKEN_SECRET,
+  loginRateLimiter,
+  checkinRateLimiter,
+  staffSignupSecret = STAFF_CREATION_SECRET,
 } = {}) {
-  const authService = createAuthService({ repository, tokenSecret, tokenTtlSeconds });
+  requireTokenSecret(tokenSecret);
+  const authService = createAuthService({ repository, tokenSecret, tokenTtlSeconds, staffSignupSecret });
   const eventService = createEventService({ repository });
   const waitlistService = createWaitlistService({
     repository,
@@ -47,7 +64,9 @@ export function createTicketingServer({
     waitlistService,
     seatService,
     holdDurationMs,
+    ticketTokenSecret,
   });
+  const checkinService = createCheckinService({ repository, clock, ticketTokenSecret });
   const maintenanceJob = createMaintenanceJob({
     repository,
     clock,
@@ -57,14 +76,24 @@ export function createTicketingServer({
   });
 
   const router = new Router();
-  registerAuthRoutes(router, { authService, tokenSecret });
-  registerApiRoutes(router, { eventService, bookingService, waitlistService, seatService, tokenSecret });
+  registerAuthRoutes(router, { authService, tokenSecret, loginRateLimiter, clock });
+  registerApiRoutes(router, {
+    eventService,
+    bookingService,
+    waitlistService,
+    seatService,
+    checkinService,
+    checkinRateLimiter,
+    tokenSecret,
+    clock,
+  });
   const server = createAppServer({ router });
 
   // Exposed for tests/scripts that want to drive the job or services directly.
   server.bookingService = bookingService;
   server.waitlistService = waitlistService;
   server.seatService = seatService;
+  server.checkinService = checkinService;
   server.maintenanceJob = maintenanceJob;
   server.repository = repository;
 
@@ -77,6 +106,19 @@ export function createTicketingServer({
 }
 
 export function startServer(port = PORT, databasePath = DATABASE_PATH, options = {}) {
+  // Production entry point (npm start): refuse to boot on a misconfigured
+  // host instead of serving with insecure/missing secrets.
+  requireTokenSecret(options.tokenSecret ?? TOKEN_SECRET);
+  if (!(options.ticketTokenSecret ?? TICKET_TOKEN_SECRET)) {
+    throw new Error(
+      'TICKET_TOKEN_SECRET is required: set a long random TICKET_TOKEN_SECRET environment variable (see .env.example / docs/hosting.md) — there is intentionally no default',
+    );
+  }
+  if (databasePath === ':memory:') {
+    console.warn(
+      'WARNING: DATABASE_PATH is :memory: — all data will be lost when the process exits. Point DATABASE_PATH at a persistent file for hosting.',
+    );
+  }
   const repository = createSqliteRepository({ path: databasePath });
   const server = createTicketingServer({
     repository,
