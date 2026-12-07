@@ -23,5 +23,15 @@ export function openDatabase(databasePath = ':memory:') {
     db.exec("ALTER TABLE users ADD COLUMN password_hash TEXT NOT NULL DEFAULT '';");
   }
 
+  // Migrate pre-Build 8 databases: bookings gain refund_cents / expires_at.
+  // (waitlist_entries itself is created by schema.sql above.)
+  const bookingColumns = db.prepare('PRAGMA table_info(bookings)').all();
+  if (!bookingColumns.some((col) => col.name === 'refund_cents')) {
+    db.exec('ALTER TABLE bookings ADD COLUMN refund_cents INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!bookingColumns.some((col) => col.name === 'expires_at')) {
+    db.exec('ALTER TABLE bookings ADD COLUMN expires_at TEXT;');
+  }
+
   return db;
 }

@@ -35,5 +35,24 @@ CREATE TABLE IF NOT EXISTS bookings (
   status TEXT NOT NULL CHECK (status IN ('pending', 'paid', 'cancelled', 'refunded', 'checked_in')),
   created_at TEXT NOT NULL,
   paid_at TEXT,
-  cancelled_at TEXT
+  cancelled_at TEXT,
+  refund_cents INTEGER NOT NULL DEFAULT 0 CHECK (refund_cents >= 0),
+  expires_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS waitlist_entries (
+  id TEXT PRIMARY KEY,
+  tier_id TEXT NOT NULL REFERENCES ticket_tiers(id),
+  user_id TEXT NOT NULL,
+  quantity INTEGER NOT NULL CHECK (quantity >= 1 AND quantity <= 10),
+  status TEXT NOT NULL CHECK (status IN ('waiting', 'offered', 'accepted', 'expired')),
+  created_at TEXT NOT NULL,
+  offered_at TEXT,
+  expires_at TEXT,
+  booking_reference TEXT
+);
+
+-- One active place per person per tier (waiting or currently offered).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_waitlist_active_entry
+  ON waitlist_entries (tier_id, user_id)
+  WHERE status IN ('waiting', 'offered');

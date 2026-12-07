@@ -204,3 +204,32 @@ button:disabled {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+.waitlist-offer {
+  border: 2px solid var(--green);
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin-top: 12px;
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.waitlist-offer .countdown {
+  font-size: 1.15rem;
+}
+.waitlist-join {
+  margin-top: 8px;
+}
+.cancel-confirm:empty {
+  display: none;
+}
+.cancel-confirm {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin-top: 12px;
+  display: grid;
+  gap: 8px;
+}
+.refund-preview-text {
+  font-weight: 600;
+}

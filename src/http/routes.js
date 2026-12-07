@@ -23,7 +23,10 @@ function optionalUser(request, secret) {
   }
 }
 
-export function registerApiRoutes(router, { eventService, bookingService, tokenSecret = TOKEN_SECRET }) {
+export function registerApiRoutes(
+  router,
+  { eventService, bookingService, waitlistService, seatService, tokenSecret = TOKEN_SECRET },
+) {
   router.get('/openapi.json', () => ({ status: 200, body: OPENAPI_SPEC }));
 
   router.post('/api/events', async ({ request, body }) => {
@@ -141,7 +144,67 @@ export function registerApiRoutes(router, { eventService, bookingService, tokenS
       userId: user.id,
       reference: params.reference,
     });
-    return { status: 200, body: { booking } };
+    return { status: 200, body: { booking, refundCents: booking.refundCents ?? 0 } };
+  });
+
+  router.get('/api/bookings/:reference/refund-preview', async ({ request, params }) => {
+    const user = requireRole(requireUser(request, { secret: tokenSecret }), 'attendee');
+    const preview = await bookingService.getRefundPreview({
+      userId: user.id,
+      reference: params.reference,
+    });
+    return { status: 200, body: { preview, ...preview } };
+  });
+
+  // Build 8 waitlist: join a sold-out tier, see my place/offer, accept an offer.
+  router.post('/api/waitlist', async ({ request, body }) => {
+    const user = requireRole(requireUser(request, { secret: tokenSecret }), 'attendee');
+    const payload = requireJsonObject(body);
+    if (!waitlistService) throw new DomainError('NOT_FOUND', 'Waitlist is not available');
+    const entry = await waitlistService.joinWaitlist({
+      userId: user.id,
+      tierId: payload.tierId,
+      quantity: payload.quantity ?? 1,
+    });
+    return { status: 201, body: { entry, position: entry.position } };
+  });
+
+  router.get('/api/waitlist', async ({ request }) => {
+    const user = requireRole(requireUser(request, { secret: tokenSecret }), 'attendee');
+    if (!waitlistService) throw new DomainError('NOT_FOUND', 'Waitlist is not available');
+    const entries = await waitlistService.listMyWaitlist(user.id);
+    return { status: 200, body: { entries } };
+  });
+
+  router.get('/api/waitlist/offer', async ({ request, query }) => {
+    const user = requireRole(requireUser(request, { secret: tokenSecret }), 'attendee');
+    if (!waitlistService) throw new DomainError('NOT_FOUND', 'Waitlist is not available');
+    const offer = await waitlistService.getMyOffer({ userId: user.id, tierId: query.tierId });
+    return { status: 200, body: { offer } };
+  });
+
+  router.post('/api/waitlist/accept', async ({ request, body }) => {
+    const user = requireRole(requireUser(request, { secret: tokenSecret }), 'attendee');
+    const payload = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+    if (!waitlistService) throw new DomainError('NOT_FOUND', 'Waitlist is not available');
+    const result = await waitlistService.acceptOffer({
+      userId: user.id,
+      tierId: payload.tierId,
+      offerId: payload.offerId ?? payload.id,
+    });
+    return { status: 200, body: { booking: result.booking, offer: result.offer, entry: result.entry } };
+  });
+
+  router.post('/api/waitlist/:id/accept', async ({ request, params, body }) => {
+    const user = requireRole(requireUser(request, { secret: tokenSecret }), 'attendee');
+    const payload = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+    if (!waitlistService) throw new DomainError('NOT_FOUND', 'Waitlist is not available');
+    const result = await waitlistService.acceptOffer({
+      userId: user.id,
+      tierId: payload.tierId,
+      offerId: payload.offerId ?? payload.id ?? params.id,
+    });
+    return { status: 200, body: { booking: result.booking, offer: result.offer, entry: result.entry } };
   });
 
   return router;

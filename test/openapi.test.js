@@ -18,7 +18,7 @@ function collectRefs(node, refs = []) {
 describe('OpenAPI document', () => {
   const router = new Router();
   registerAuthRoutes(router, { authService: {} });
-  registerApiRoutes(router, { eventService: {}, bookingService: {} });
+  registerApiRoutes(router, { eventService: {}, bookingService: {}, waitlistService: {} });
 
   it('documents only API routes that exist in the router', () => {
     for (const [openApiPath, methods] of Object.entries(OPENAPI_SPEC.paths)) {
@@ -48,6 +48,12 @@ describe('OpenAPI document', () => {
       ['get', '/api/bookings/{reference}'],
       ['post', '/api/bookings/{reference}/pay'],
       ['post', '/api/bookings/{reference}/cancel'],
+      ['get', '/api/bookings/{reference}/refund-preview'],
+      ['get', '/api/waitlist'],
+      ['post', '/api/waitlist'],
+      ['get', '/api/waitlist/offer'],
+      ['post', '/api/waitlist/accept'],
+      ['post', '/api/waitlist/{id}/accept'],
     ];
 
     for (const [method, path] of expectedRoutes) {

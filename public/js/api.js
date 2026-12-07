@@ -126,3 +126,29 @@ export function cancelBooking(reference) {
     method: 'POST',
   });
 }
+
+export function getRefundPreview(reference) {
+  return request(`/api/bookings/${encodeURIComponent(reference)}/refund-preview`);
+}
+
+export function joinWaitlist({ tierId, quantity }) {
+  return request('/api/waitlist', {
+    method: 'POST',
+    body: { tierId, quantity },
+  });
+}
+
+export function listMyWaitlist() {
+  return request('/api/waitlist');
+}
+
+export function getWaitlistOffer(tierId) {
+  return request(`/api/waitlist/offer?tierId=${encodeURIComponent(tierId)}`);
+}
+
+export function acceptWaitlistOffer({ tierId, offerId } = {}) {
+  return request('/api/waitlist/accept', {
+    method: 'POST',
+    body: { tierId, offerId },
+  });
+}

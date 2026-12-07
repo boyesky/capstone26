@@ -16,5 +16,18 @@ export function createMockPaymentGateway() {
         reference,
       };
     },
+
+    async refund({ amountCents, reference }) {
+      if (!Number.isInteger(amountCents) || amountCents < 0) {
+        return { approved: false, reason: 'Refund amount must be a whole number of cents (at least 0)' };
+      }
+      return {
+        approved: true,
+        refunded: true,
+        transactionId: newId(),
+        amountCents,
+        reference,
+      };
+    },
   };
 }

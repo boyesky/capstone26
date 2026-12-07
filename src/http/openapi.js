@@ -16,7 +16,7 @@ export const OPENAPI_SPEC = {
   info: {
     title: 'Event Ticketing API',
     version: '0.2.0',
-    description: 'Build 7 REST API with authentication, roles, SQLite persistence, and atomic seat reservation.',
+    description: 'Build 8 REST API with authentication, roles, SQLite persistence, atomic seat reservation, refund-by-policy cancellation, timed waitlist offers, and hold expiry.',
   },
   servers: [{ url: 'http://localhost:3000' }],
   components: {
@@ -127,6 +127,36 @@ export const OPENAPI_SPEC = {
           createdAt: { type: 'string', format: 'date-time' },
           paidAt: { type: 'string', format: 'date-time' },
           cancelledAt: { type: 'string', format: 'date-time' },
+          refundCents: { type: 'integer', minimum: 0 },
+          expiresAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      WaitlistEntry: {
+        type: 'object',
+        required: ['id', 'tierId', 'userId', 'quantity', 'status', 'createdAt'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          tierId: { type: 'string', format: 'uuid' },
+          userId: { type: 'string', format: 'uuid' },
+          quantity: { type: 'integer', minimum: 1, maximum: 10 },
+          status: { type: 'string', enum: ['waiting', 'offered', 'accepted', 'expired'] },
+          createdAt: { type: 'string', format: 'date-time' },
+          offeredAt: { type: ['string', 'null'], format: 'date-time' },
+          expiresAt: { type: ['string', 'null'], format: 'date-time' },
+          bookingReference: { type: ['string', 'null'] },
+          position: { type: 'integer', minimum: 1 },
+        },
+      },
+      RefundPreview: {
+        type: 'object',
+        required: ['reference', 'status', 'amountCents', 'refundCents', 'percentage'],
+        properties: {
+          reference: { type: 'string' },
+          status: { type: 'string' },
+          amountCents: { type: 'integer', minimum: 0 },
+          refundCents: { type: 'integer', minimum: 0 },
+          percentage: { type: 'integer', enum: [0, 50, 100] },
+          eventStartsAt: { type: 'string', format: 'date-time' },
         },
       },
     },
@@ -452,25 +482,165 @@ export const OPENAPI_SPEC = {
           402: errorResponse('Payment declined'),
           403: errorResponse('Attendee role required'),
           404: errorResponse('Booking not found'),
-          409: errorResponse('Invalid state transition'),
+          409: errorResponse('Invalid state transition, or BOOKING_EXPIRED when the unpaid hold has run out'),
         },
       },
     },
     '/api/bookings/{reference}/cancel': {
       post: {
-        summary: 'Cancel an unpaid (pending) booking (owner only)',
+        summary: 'Cancel a booking (owner only): pending cancels free, paid refunds by policy',
+        description:
+          'Pending bookings cancel with no refund. Paid bookings refund 100% at 7+ days before the event, 50% at 2+ days, otherwise 0 (status refunded when money returns, else cancelled), via the mock gateway. Seats are released exactly once (compare-and-set on status); cancelling again is rejected. Freed seats are offered to the waitlist.',
         security: [{ BearerAuth: [] }],
         parameters: [{ name: 'reference', in: 'path', required: true, schema: { type: 'string' } }],
         responses: {
-          200: jsonResponse('Booking cancelled', {
+          200: jsonResponse('Booking cancelled or refunded', {
             type: 'object',
             required: ['booking'],
-            properties: { booking: { $ref: '#/components/schemas/Booking' } },
+            properties: {
+              booking: { $ref: '#/components/schemas/Booking' },
+              refundCents: { type: 'integer', minimum: 0 },
+            },
           }),
           401: errorResponse('Missing or invalid token'),
           403: errorResponse('Attendee role required'),
           404: errorResponse('Booking not found'),
-          409: errorResponse('Booking is not pending or already cancelled'),
+          409: errorResponse('Already cancelled/refunded, or EVENT_STARTED after the event has begun'),
+        },
+      },
+    },
+    '/api/bookings/{reference}/refund-preview': {
+      get: {
+        summary: 'Preview the refund for cancelling this booking (owner only)',
+        security: [{ BearerAuth: [] }],
+        parameters: [{ name: 'reference', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          200: jsonResponse('Refund preview', {
+            type: 'object',
+            required: ['preview'],
+            properties: { preview: { $ref: '#/components/schemas/RefundPreview' } },
+          }),
+          401: errorResponse('Missing or invalid token'),
+          403: errorResponse('Attendee role required'),
+          404: errorResponse('Booking not found'),
+          409: errorResponse('Booking can no longer be cancelled, or the event has started'),
+        },
+      },
+    },
+    '/api/waitlist': {
+      get: {
+        summary: 'List my active waitlist entries and offers (attendee only)',
+        security: [{ BearerAuth: [] }],
+        responses: {
+          200: jsonResponse('My waitlist entries', {
+            type: 'object',
+            required: ['entries'],
+            properties: { entries: { type: 'array', items: { $ref: '#/components/schemas/WaitlistEntry' } } },
+          }),
+          401: errorResponse('Missing or invalid token'),
+          403: errorResponse('Attendee role required'),
+        },
+      },
+      post: {
+        summary: 'Join the waitlist for a sold-out tier (attendee only)',
+        security: [{ BearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['tierId'],
+                properties: {
+                  tierId: { type: 'string', format: 'uuid' },
+                  quantity: { type: 'integer', minimum: 1, maximum: 10, default: 1 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          201: jsonResponse('Added to the waitlist', {
+            type: 'object',
+            required: ['entry'],
+            properties: { entry: { $ref: '#/components/schemas/WaitlistEntry' } },
+          }),
+          400: errorResponse('Validation error'),
+          401: errorResponse('Missing or invalid token'),
+          403: errorResponse('Attendee role required'),
+          404: errorResponse('Ticket tier not found'),
+          409: errorResponse('NOT_SOLD_OUT when seats remain, or ALREADY_ON_WAITLIST for a repeat join'),
+        },
+      },
+    },
+    '/api/waitlist/offer': {
+      get: {
+        summary: 'Get my current waitlist offer for a tier, if any (attendee only)',
+        security: [{ BearerAuth: [] }],
+        parameters: [{ name: 'tierId', in: 'query', required: true, schema: { type: 'string' } }],
+        responses: {
+          200: jsonResponse('My offer (or null)', {
+            type: 'object',
+            required: ['offer'],
+            properties: { offer: { allOf: [{ $ref: '#/components/schemas/WaitlistEntry' }, { type: 'null' }] } },
+          }),
+          401: errorResponse('Missing or invalid token'),
+          403: errorResponse('Attendee role required'),
+          404: errorResponse('Ticket tier not found'),
+        },
+      },
+    },
+    '/api/waitlist/accept': {
+      post: {
+        summary: 'Accept my waitlist offer, creating a pending booking (attendee only)',
+        security: [{ BearerAuth: [] }],
+        requestBody: {
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  tierId: { type: 'string', format: 'uuid' },
+                  offerId: { type: 'string', format: 'uuid' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: jsonResponse('Offer accepted; pending booking created (pay it to confirm)', {
+            type: 'object',
+            required: ['booking'],
+            properties: {
+              booking: { $ref: '#/components/schemas/Booking' },
+              offer: { $ref: '#/components/schemas/WaitlistEntry' },
+            },
+          }),
+          401: errorResponse('Missing or invalid token'),
+          403: errorResponse('Attendee role required'),
+          404: errorResponse('No waitlist offer found for you'),
+          409: errorResponse('OFFER_EXPIRED after the offer deadline'),
+        },
+      },
+    },
+    '/api/waitlist/{id}/accept': {
+      post: {
+        summary: 'Accept a waitlist offer by offer id (or tier id) (attendee only)',
+        security: [{ BearerAuth: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          200: jsonResponse('Offer accepted; pending booking created', {
+            type: 'object',
+            required: ['booking'],
+            properties: {
+              booking: { $ref: '#/components/schemas/Booking' },
+              offer: { $ref: '#/components/schemas/WaitlistEntry' },
+            },
+          }),
+          401: errorResponse('Missing or invalid token'),
+          403: errorResponse('Attendee role required'),
+          404: errorResponse('No waitlist offer found for you'),
+          409: errorResponse('OFFER_EXPIRED after the offer deadline'),
         },
       },
     },

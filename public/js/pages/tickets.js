@@ -1,10 +1,94 @@
-import { cancelBooking, listBookings, pay } from '../api.js';
+import { acceptWaitlistOffer, cancelBooking, getMyWaitlist, getRefundPreview, listBookings, pay } from '../api.js';
 import { getSession, renderNav } from '../session.js';
 import { clear, el, formatDate, formatPrice } from '../ui.js';
 
 const statusEl = document.querySelector('#status');
 const errorEl = document.querySelector('#error');
 const bookingsEl = document.querySelector('#bookings');
+const offersEl = document.querySelector('#waitlist-offers');
+
+let offerTimerIds = [];
+
+function stopOfferCountdowns() {
+  for (const id of offerTimerIds) clearInterval(id);
+  offerTimerIds = [];
+}
+
+function formatCountdown(msRemaining) {
+  const totalSeconds = Math.max(0, Math.ceil(msRemaining / 1000));
+  const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+  const seconds = String(totalSeconds % 60).padStart(2, '0');
+  return `${minutes}:${seconds}`;
+}
+
+function renderOffers(entries) {
+  if (!offersEl) return;
+  stopOfferCountdowns();
+  clear(offersEl);
+
+  const offered = entries.filter((entry) => entry.status === 'offered');
+  const waiting = entries.filter((entry) => entry.status === 'waiting');
+  if (offered.length === 0 && waiting.length === 0) return;
+
+  offersEl.appendChild(el('h2', { textContent: 'Waitlist' }));
+
+  for (const offer of offered) {
+    const offerError = el('p', { className: 'error', role: 'alert' });
+    const expiresAtMs = new Date(offer.expiresAt).getTime();
+    const countdownEl = el('p', {
+      className: 'countdown offer-countdown',
+      textContent: `Offer expires in ${formatCountdown(expiresAtMs - Date.now())}`,
+    });
+    const acceptButton = el('button', {
+      type: 'button',
+      className: 'primary',
+      textContent: 'Accept offer',
+      onClick: async () => {
+        offerError.textContent = '';
+        acceptButton.disabled = true;
+        acceptButton.textContent = 'Accepting...';
+        try {
+          await acceptWaitlistOffer({ tierId: offer.tierId, offerId: offer.id });
+          await loadBookings();
+        } catch (error) {
+          offerError.textContent = error.message;
+          acceptButton.disabled = false;
+          acceptButton.textContent = 'Accept offer';
+        }
+      },
+    });
+    const updateTimer = () => {
+      const remaining = expiresAtMs - Date.now();
+      if (remaining <= 0) {
+        countdownEl.textContent = 'This offer has expired (00:00).';
+        acceptButton.disabled = true;
+        return;
+      }
+      countdownEl.textContent = `Offer expires in ${formatCountdown(remaining)}`;
+    };
+    offerTimerIds.push(setInterval(updateTimer, 1000));
+
+    offersEl.appendChild(
+      el('div', { className: 'tier waitlist-offer' }, [
+        el('p', {
+          textContent: `A waitlist offer is being held for you: ${offer.quantity} ticket${offer.quantity === 1 ? '' : 's'}.`,
+        }),
+        countdownEl,
+        acceptButton,
+        offerError,
+      ]),
+    );
+  }
+
+  for (const entry of waiting) {
+    offersEl.appendChild(
+      el('p', {
+        className: 'meta',
+        textContent: `Waiting for ${entry.quantity} ticket${entry.quantity === 1 ? '' : 's'} to free up.`,
+      }),
+    );
+  }
+}
 
 renderNav(undefined, () => {
   window.location.href = '/login';
@@ -62,16 +146,60 @@ function renderBookings(bookings) {
         ),
       );
 
+    }
+
+    // Cancel (pending or paid): first SHOW the refund, then let the user
+    // confirm — the money figure is on screen before anything is cancelled.
+    if (booking.status === 'pending' || booking.status === 'paid') {
+      const cancelConfirmEl = el('div', { className: 'cancel-confirm' });
       const cancelButton = el('button', {
         type: 'button',
         textContent: 'Cancel booking',
         onClick: async () => {
           cardError.textContent = '';
           cancelButton.disabled = true;
-          cancelButton.textContent = 'Cancelling...';
+          cancelButton.textContent = 'Checking refund...';
           try {
-            await cancelBooking(booking.reference);
-            await loadBookings();
+            const { preview } = await getRefundPreview(booking.reference);
+            const refundText =
+              booking.status === 'paid'
+                ? `Cancel this booking? You will be refunded ${formatPrice(preview.refundCents)} of ${formatPrice(booking.amountCents)} (${preview.percentage}%). Your seats will be released.`
+                : `Cancel this unpaid booking? No payment was taken, so the refund is ${formatPrice(0)} and your seats will be released.`;
+
+            const confirmButton = el('button', {
+              type: 'button',
+              className: 'primary',
+              textContent: 'Confirm cancel',
+              onClick: async () => {
+                cardError.textContent = '';
+                confirmButton.disabled = true;
+                confirmButton.textContent = 'Cancelling...';
+                try {
+                  await cancelBooking(booking.reference);
+                  await loadBookings();
+                } catch (error) {
+                  cardError.textContent = error.message;
+                  confirmButton.disabled = false;
+                  confirmButton.textContent = 'Confirm cancel';
+                }
+              },
+            });
+            const keepButton = el('button', {
+              type: 'button',
+              textContent: 'Keep booking',
+              onClick: () => {
+                clear(cancelConfirmEl);
+                cancelButton.disabled = false;
+                cancelButton.textContent = 'Cancel booking';
+              },
+            });
+
+            clear(cancelConfirmEl);
+            cancelConfirmEl.append(
+              el('p', { className: 'refund-preview-text', textContent: refundText }),
+              el('div', { className: 'tier-form' }, [confirmButton, keepButton]),
+            );
+            cancelButton.textContent = 'Cancel booking';
           } catch (error) {
             cardError.textContent = error.message;
             cancelButton.disabled = false;
@@ -79,7 +207,7 @@ function renderBookings(bookings) {
           }
         },
       });
-      actions.push(cancelButton);
+      actions.push(cancelButton, cancelConfirmEl);
     }
 
     const title = booking.eventTitle
@@ -103,6 +231,12 @@ function renderBookings(bookings) {
           className: 'price',
           textContent: `${booking.quantity} ticket(s) · ${formatPrice(booking.amountCents)}`,
         }),
+        booking.status === 'refunded'
+          ? el('p', {
+              className: 'meta',
+              textContent: `Refunded: ${formatPrice(booking.refundCents ?? 0)}`,
+            })
+          : null,
         ...actions,
         cardError,
       ]),
@@ -115,6 +249,7 @@ async function loadBookings() {
   const session = getSession();
   if (!session) {
     clear(bookingsEl);
+    if (offersEl) clear(offersEl);
     statusEl.textContent = '';
     statusEl.append(
       document.createTextNode('Please '),
@@ -128,8 +263,16 @@ async function loadBookings() {
   try {
     const { bookings } = await listBookings();
     renderBookings(bookings);
+    let entries = [];
+    try {
+      ({ entries } = await getMyWaitlist());
+    } catch {
+      entries = [];
+    }
+    renderOffers(entries);
   } catch (error) {
     clear(bookingsEl);
+    if (offersEl) clear(offersEl);
     statusEl.textContent = '';
     errorEl.textContent = error.message;
   }
