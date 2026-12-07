@@ -55,6 +55,45 @@ first staff bootstrap works without `STAFF_CREATION_SECRET`), `npm start`.
   it's harmless in local development), the CSP, `nosniff`, and
   `Referrer-Policy` on every response.
 
+## Vercel specifically
+
+**Why you might see `500 FUNCTION_INVOCATION_FAILED`:** Vercel does not run
+`npm start`; it invokes a serverless function per request. Without a
+function entry point, without the secrets set in the Vercel dashboard
+(your local `.env` is git-ignored and is *never uploaded* — Vercel builds
+from git), or with the default `data/ticketing.db` path on its read-only
+filesystem, that function crashes on its first request and Vercel reports
+exactly this error (the `lhr1::…` suffix is just the region/request id).
+
+The repo now ships the adapter for this:
+
+- `api/index.js` — builds the ticketing server once per warm instance and
+  hands each request to it (falling back to the in-memory repository if
+  `node:sqlite` is unavailable in the runtime).
+- `vercel.json` — `cleanUrls` for extensionless pages, plus a catch-all
+  rewrite to the function for everything that isn't a static file in
+  `public/`.
+
+**You must do this in the Vercel dashboard** (Project → Settings →
+Environment Variables), then redeploy:
+
+| Variable | Value |
+|---|---|
+| `TOKEN_SECRET` | long random string (required, or the function fails to initialise) |
+| `TICKET_TOKEN_SECRET` | a *different* long random string (required for QR codes) |
+| `STAFF_CREATION_SECRET` | long random string (recommended — gates staff signup) |
+| `TRUST_PROXY` | `true` (Vercel's edge sets `X-Forwarded-For` itself) |
+
+**Persistence caveat:** on Vercel the database file lives in
+`/tmp/ticketing.db`, which survives only while that instance is warm and
+can differ between concurrent instances — signups/bookings can vanish on
+a cold start. That's acceptable for a class demo shared around a classroom
+exercise. For data that must survive, use the long-running single-instance
+deployment described above (or move the repository to an external
+database). SQLite on Vercel's read-only filesystem outside `/tmp` will
+crash the function; don't point `DATABASE_PATH` at `data/...` there — the
+adapter overrides it on Vercel.
+
 ## Known limitations (accepted for a capstone demo)
 
 - Organizer self-signup is open (anyone can become an organizer and publish
