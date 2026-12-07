@@ -1,9 +1,35 @@
+import { DomainError } from '../domain/errors.js';
+
 export function createMemoryRepository() {
+  const users = new Map();
+  const usersByEmail = new Map();
   const events = new Map();
   const tiers = new Map();
   const bookings = new Map();
 
   return {
+    async createUser(user) {
+      const email = user.email ? user.email.trim().toLowerCase() : null;
+      if (email && usersByEmail.has(email)) {
+        throw new DomainError('EMAIL_TAKEN', 'An account with this email already exists');
+      }
+      const record = { ...user, email };
+      users.set(record.id, record);
+      if (email) usersByEmail.set(email, record);
+      return { ...record };
+    },
+
+    async findUserByEmail(email) {
+      if (typeof email !== 'string') return null;
+      const record = usersByEmail.get(email.trim().toLowerCase());
+      return record ? { ...record } : null;
+    },
+
+    async findUserById(id) {
+      const record = users.get(id);
+      return record ? { ...record } : null;
+    },
+
     async createEvent(event) {
       const record = { ...event };
       events.set(record.id, record);
@@ -24,6 +50,12 @@ export function createMemoryRepository() {
 
     async listEvents() {
       return [...events.values()].map((event) => ({ ...event }));
+    },
+
+    async listEventsByOrganizer(organizerId) {
+      return [...events.values()]
+        .filter((event) => event.organizerId === organizerId)
+        .map((event) => ({ ...event }));
     },
 
     async createTier(tier) {
@@ -73,6 +105,12 @@ export function createMemoryRepository() {
     async findBookingByReference(reference) {
       const record = bookings.get(reference);
       return record ? { ...record } : null;
+    },
+
+    async listBookingsByUser(userId) {
+      return [...bookings.values()]
+        .filter((booking) => booking.userId === userId)
+        .map((booking) => ({ ...booking }));
     },
 
     async updateBooking(booking) {

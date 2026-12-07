@@ -15,17 +15,17 @@ export const OPENAPI_SPEC = {
   openapi: '3.1.0',
   info: {
     title: 'Event Ticketing API',
-    version: '0.1.0',
-    description: 'Build 4 in-memory REST API for events, ticket tiers, bookings, and mock payments.',
+    version: '0.2.0',
+    description: 'Build 7 REST API with authentication, roles, SQLite persistence, and atomic seat reservation.',
   },
   servers: [{ url: 'http://localhost:3000' }],
   components: {
     securitySchemes: {
-      UserId: {
-        type: 'apiKey',
-        in: 'header',
-        name: 'x-user-id',
-        description: 'Temporary caller identifier until Build 7 authentication.',
+      BearerAuth: {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        description: 'Bearer token returned by /api/auth/signup or /api/auth/login.',
       },
     },
     schemas: {
@@ -43,12 +43,30 @@ export const OPENAPI_SPEC = {
           },
         },
       },
+      User: {
+        type: 'object',
+        required: ['id', 'name', 'email', 'role'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          name: { type: 'string', example: 'Ada' },
+          email: { type: 'string', format: 'email', example: 'ada@example.com' },
+          role: { type: 'string', enum: ['attendee', 'organizer', 'staff'] },
+        },
+      },
+      AuthResponse: {
+        type: 'object',
+        required: ['user', 'token'],
+        properties: {
+          user: { $ref: '#/components/schemas/User' },
+          token: { type: 'string' },
+        },
+      },
       Event: {
         type: 'object',
         required: ['id', 'organizerId', 'title', 'city', 'venue', 'startsAt', 'status'],
         properties: {
           id: { type: 'string', format: 'uuid' },
-          organizerId: { type: 'string', example: 'org-1' },
+          organizerId: { type: 'string', format: 'uuid' },
           title: { type: 'string', example: 'Lagos Jazz Night' },
           city: { type: 'string', example: 'Lagos' },
           venue: { type: 'string', example: 'Muson Centre' },
@@ -101,7 +119,7 @@ export const OPENAPI_SPEC = {
         properties: {
           id: { type: 'string', format: 'uuid' },
           reference: { type: 'string', example: 'AB3K9M2P' },
-          userId: { type: 'string', example: 'user-1' },
+          userId: { type: 'string', format: 'uuid' },
           tierId: { type: 'string', format: 'uuid' },
           quantity: { type: 'integer', minimum: 1, maximum: 10 },
           amountCents: { type: 'integer', minimum: 0 },
@@ -126,14 +144,79 @@ export const OPENAPI_SPEC = {
         },
       },
     },
+    '/api/auth/signup': {
+      post: {
+        summary: 'Create a new account and return a bearer token',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['email', 'password'],
+                properties: {
+                  name: { type: 'string', example: 'Ada' },
+                  email: { type: 'string', format: 'email', example: 'ada@example.com' },
+                  password: { type: 'string', minLength: 8, example: 'secret123' },
+                  role: { type: 'string', enum: ['attendee', 'organizer', 'staff'], default: 'attendee' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          201: jsonResponse('Account created', { $ref: '#/components/schemas/AuthResponse' }),
+          400: errorResponse('Validation error'),
+          409: errorResponse('Email already taken'),
+        },
+      },
+    },
+    '/api/auth/login': {
+      post: {
+        summary: 'Log in and receive a bearer token',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['email', 'password'],
+                properties: {
+                  email: { type: 'string', format: 'email' },
+                  password: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: jsonResponse('Logged in', { $ref: '#/components/schemas/AuthResponse' }),
+          401: errorResponse('Invalid credentials'),
+        },
+      },
+    },
+    '/api/auth/me': {
+      get: {
+        summary: 'Return the currently authenticated user',
+        security: [{ BearerAuth: [] }],
+        responses: {
+          200: jsonResponse('Authenticated user', {
+            type: 'object',
+            required: ['user'],
+            properties: { user: { $ref: '#/components/schemas/User' } },
+          }),
+          401: errorResponse('Missing or invalid token'),
+        },
+      },
+    },
     '/api/events': {
       get: {
         summary: 'Search, filter, and sort published events',
         parameters: [
-          { name: 'q', in: 'query', schema: { type: 'string' }, description: 'Match title or venue (case-insensitive)' },
-          { name: 'city', in: 'query', schema: { type: 'string' }, description: 'Exact city match (case-insensitive)' },
-          { name: 'from', in: 'query', schema: { type: 'string' }, description: 'Start date/time (ISO)' },
-          { name: 'to', in: 'query', schema: { type: 'string' }, description: 'End date/time (ISO; date-only includes whole day)' },
+          { name: 'q', in: 'query', schema: { type: 'string' } },
+          { name: 'city', in: 'query', schema: { type: 'string' } },
+          { name: 'from', in: 'query', schema: { type: 'string' } },
+          { name: 'to', in: 'query', schema: { type: 'string' } },
           { name: 'maxPriceCents', in: 'query', schema: { type: 'integer', minimum: 0 } },
           { name: 'onlyAvailable', in: 'query', schema: { type: 'boolean' } },
           { name: 'sort', in: 'query', schema: { type: 'string', enum: ['date', 'price', 'availability'], default: 'date' } },
@@ -148,8 +231,8 @@ export const OPENAPI_SPEC = {
         },
       },
       post: {
-        summary: 'Create a draft event',
-        security: [{ UserId: [] }],
+        summary: 'Create a draft event (organizer only)',
+        security: [{ BearerAuth: [] }],
         requestBody: {
           required: true,
           content: {
@@ -158,10 +241,10 @@ export const OPENAPI_SPEC = {
                 type: 'object',
                 required: ['title', 'city', 'startsAt'],
                 properties: {
-                  title: { type: 'string', example: 'Lagos Jazz Night' },
-                  city: { type: 'string', example: 'Lagos' },
-                  venue: { type: 'string', example: 'Muson Centre' },
-                  startsAt: { type: 'string', format: 'date-time', example: '2026-12-05T19:00:00Z' },
+                  title: { type: 'string' },
+                  city: { type: 'string' },
+                  venue: { type: 'string' },
+                  startsAt: { type: 'string', format: 'date-time' },
                 },
               },
             },
@@ -174,7 +257,23 @@ export const OPENAPI_SPEC = {
             properties: { event: { $ref: '#/components/schemas/Event' } },
           }),
           400: errorResponse('Validation or JSON error'),
-          401: errorResponse('Missing x-user-id header'),
+          401: errorResponse('Missing or invalid token'),
+          403: errorResponse('Organizer role required'),
+        },
+      },
+    },
+    '/api/organizer/events': {
+      get: {
+        summary: 'List all events owned by the signed-in organizer',
+        security: [{ BearerAuth: [] }],
+        responses: {
+          200: jsonResponse('Organizer events with tiers', {
+            type: 'object',
+            required: ['events'],
+            properties: { events: { type: 'array', items: { $ref: '#/components/schemas/EventWithTiers' } } },
+          }),
+          401: errorResponse('Missing or invalid token'),
+          403: errorResponse('Organizer role required'),
         },
       },
     },
@@ -188,14 +287,14 @@ export const OPENAPI_SPEC = {
             required: ['event'],
             properties: { event: { $ref: '#/components/schemas/EventWithTiers' } },
           }),
-          404: errorResponse('Event not found (or draft hidden from non-organizer)'),
+          404: errorResponse('Event not found'),
         },
       },
     },
     '/api/events/{id}/tiers': {
       post: {
-        summary: 'Add a ticket tier to an event',
-        security: [{ UserId: [] }],
+        summary: 'Add a ticket tier to an event (owning organizer only)',
+        security: [{ BearerAuth: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         requestBody: {
           required: true,
@@ -205,9 +304,9 @@ export const OPENAPI_SPEC = {
                 type: 'object',
                 required: ['name', 'priceCents', 'capacity'],
                 properties: {
-                  name: { type: 'string', example: 'General' },
-                  priceCents: { type: 'integer', minimum: 0, example: 500000 },
-                  capacity: { type: 'integer', minimum: 1, example: 100 },
+                  name: { type: 'string' },
+                  priceCents: { type: 'integer', minimum: 0 },
+                  capacity: { type: 'integer', minimum: 1 },
                 },
               },
             },
@@ -220,7 +319,7 @@ export const OPENAPI_SPEC = {
             properties: { tier: { $ref: '#/components/schemas/Tier' } },
           }),
           400: errorResponse('Validation or JSON error'),
-          401: errorResponse('Missing x-user-id header'),
+          401: errorResponse('Missing or invalid token'),
           403: errorResponse('Caller is not the event organizer'),
           404: errorResponse('Event not found'),
         },
@@ -228,8 +327,8 @@ export const OPENAPI_SPEC = {
     },
     '/api/events/{id}/publish': {
       post: {
-        summary: 'Publish an event',
-        security: [{ UserId: [] }],
+        summary: 'Publish an event (owning organizer only)',
+        security: [{ BearerAuth: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         responses: {
           200: jsonResponse('Event published', {
@@ -237,7 +336,7 @@ export const OPENAPI_SPEC = {
             required: ['event'],
             properties: { event: { $ref: '#/components/schemas/Event' } },
           }),
-          401: errorResponse('Missing x-user-id header'),
+          401: errorResponse('Missing or invalid token'),
           403: errorResponse('Caller is not the event organizer'),
           404: errorResponse('Event not found'),
           409: errorResponse('Event has no ticket tiers'),
@@ -246,8 +345,8 @@ export const OPENAPI_SPEC = {
     },
     '/api/events/{id}/unpublish': {
       post: {
-        summary: 'Unpublish an event back to draft',
-        security: [{ UserId: [] }],
+        summary: 'Unpublish an event back to draft (owning organizer only)',
+        security: [{ BearerAuth: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         responses: {
           200: jsonResponse('Event unpublished', {
@@ -255,7 +354,7 @@ export const OPENAPI_SPEC = {
             required: ['event'],
             properties: { event: { $ref: '#/components/schemas/Event' } },
           }),
-          401: errorResponse('Missing x-user-id header'),
+          401: errorResponse('Missing or invalid token'),
           403: errorResponse('Caller is not the event organizer'),
           404: errorResponse('Event not found'),
           409: errorResponse('Event is not currently published'),
@@ -263,9 +362,22 @@ export const OPENAPI_SPEC = {
       },
     },
     '/api/bookings': {
+      get: {
+        summary: 'List bookings belonging to the signed-in attendee',
+        security: [{ BearerAuth: [] }],
+        responses: {
+          200: jsonResponse('Attendee bookings', {
+            type: 'object',
+            required: ['bookings'],
+            properties: { bookings: { type: 'array', items: { $ref: '#/components/schemas/Booking' } } },
+          }),
+          401: errorResponse('Missing or invalid token'),
+          403: errorResponse('Attendee role required'),
+        },
+      },
       post: {
-        summary: 'Book tickets from a published event tier',
-        security: [{ UserId: [] }],
+        summary: 'Book tickets from a published event tier (attendee only)',
+        security: [{ BearerAuth: [] }],
         requestBody: {
           required: true,
           content: {
@@ -275,7 +387,7 @@ export const OPENAPI_SPEC = {
                 required: ['tierId', 'quantity'],
                 properties: {
                   tierId: { type: 'string', format: 'uuid' },
-                  quantity: { type: 'integer', minimum: 1, maximum: 10, example: 2 },
+                  quantity: { type: 'integer', minimum: 1, maximum: 10 },
                 },
               },
             },
@@ -288,7 +400,8 @@ export const OPENAPI_SPEC = {
             properties: { booking: { $ref: '#/components/schemas/Booking' } },
           }),
           400: errorResponse('Validation or JSON error'),
-          401: errorResponse('Missing x-user-id header'),
+          401: errorResponse('Missing or invalid token'),
+          403: errorResponse('Attendee role required'),
           404: errorResponse('Ticket tier not found'),
           409: errorResponse('Sold out or event not published'),
         },
@@ -296,8 +409,8 @@ export const OPENAPI_SPEC = {
     },
     '/api/bookings/{reference}': {
       get: {
-        summary: 'Get a booking by its reference code',
-        security: [{ UserId: [] }],
+        summary: 'Get a booking by its reference code (owner only)',
+        security: [{ BearerAuth: [] }],
         parameters: [{ name: 'reference', in: 'path', required: true, schema: { type: 'string' } }],
         responses: {
           200: jsonResponse('Booking details', {
@@ -305,16 +418,16 @@ export const OPENAPI_SPEC = {
             required: ['booking'],
             properties: { booking: { $ref: '#/components/schemas/Booking' } },
           }),
-          401: errorResponse('Missing x-user-id header'),
-          403: errorResponse('Caller does not own this booking'),
+          401: errorResponse('Missing or invalid token'),
+          403: errorResponse('Attendee role required'),
           404: errorResponse('Booking not found'),
         },
       },
     },
     '/api/bookings/{reference}/pay': {
       post: {
-        summary: 'Pay for a pending booking via mock payment gateway',
-        security: [{ UserId: [] }],
+        summary: 'Pay for a pending booking via mock payment gateway (owner only)',
+        security: [{ BearerAuth: [] }],
         parameters: [{ name: 'reference', in: 'path', required: true, schema: { type: 'string' } }],
         requestBody: {
           required: true,
@@ -323,9 +436,7 @@ export const OPENAPI_SPEC = {
               schema: {
                 type: 'object',
                 required: ['paymentToken'],
-                properties: {
-                  paymentToken: { type: 'string', example: 'tok_valid' },
-                },
+                properties: { paymentToken: { type: 'string', example: 'tok_valid' } },
               },
             },
           },
@@ -337,18 +448,18 @@ export const OPENAPI_SPEC = {
             properties: { booking: { $ref: '#/components/schemas/Booking' } },
           }),
           400: errorResponse('Validation or JSON error'),
-          401: errorResponse('Missing x-user-id header'),
-          402: errorResponse('Payment declined (booking stays pending)'),
-          403: errorResponse('Caller does not own this booking'),
+          401: errorResponse('Missing or invalid token'),
+          402: errorResponse('Payment declined'),
+          403: errorResponse('Attendee role required'),
           404: errorResponse('Booking not found'),
-          409: errorResponse('Invalid state transition (e.g. already paid or cancelled)'),
+          409: errorResponse('Invalid state transition'),
         },
       },
     },
     '/api/bookings/{reference}/cancel': {
       post: {
-        summary: 'Cancel an unpaid (pending) booking and release its seats',
-        security: [{ UserId: [] }],
+        summary: 'Cancel an unpaid (pending) booking (owner only)',
+        security: [{ BearerAuth: [] }],
         parameters: [{ name: 'reference', in: 'path', required: true, schema: { type: 'string' } }],
         responses: {
           200: jsonResponse('Booking cancelled', {
@@ -356,8 +467,8 @@ export const OPENAPI_SPEC = {
             required: ['booking'],
             properties: { booking: { $ref: '#/components/schemas/Booking' } },
           }),
-          401: errorResponse('Missing x-user-id header'),
-          403: errorResponse('Caller does not own this booking'),
+          401: errorResponse('Missing or invalid token'),
+          403: errorResponse('Attendee role required'),
           404: errorResponse('Booking not found'),
           409: errorResponse('Booking is not pending or already cancelled'),
         },

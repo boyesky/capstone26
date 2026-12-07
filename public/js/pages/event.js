@@ -1,7 +1,9 @@
 import { createBooking, getEvent, pay } from '../api.js';
+import { getSession, renderNav } from '../session.js';
 import { clear, el, formatDate, formatPrice } from '../ui.js';
 
 const MAX_PER_BOOKING = 10;
+const HOLD_DURATION_MS = 10 * 60 * 1000;
 
 const statusEl = document.querySelector('#status');
 const detailsEl = document.querySelector('#event-details');
@@ -10,6 +12,8 @@ const checkoutEl = document.querySelector('#checkout');
 
 const eventId = new URLSearchParams(window.location.search).get('id');
 let countdownTimerId = null;
+
+renderNav();
 
 function stopCountdown() {
   if (countdownTimerId !== null) {
@@ -29,7 +33,10 @@ function renderCheckout(booking, tierName) {
   stopCountdown();
   clear(checkoutEl);
 
-  const expiresAtMs = new Date(booking.expiresAt).getTime();
+  const expiresAtMs = booking.expiresAt
+    ? new Date(booking.expiresAt).getTime()
+    : new Date(booking.createdAt).getTime() + HOLD_DURATION_MS;
+
   const countdownEl = el('p', {
     className: 'countdown',
     textContent: `Seats held for ${formatCountdown(expiresAtMs - Date.now())}`,
@@ -61,6 +68,7 @@ function renderCheckout(booking, tierName) {
         submitEvent.preventDefault();
         errorEl.textContent = '';
         payButton.disabled = true;
+        payButton.textContent = 'Processing...';
         try {
           const result = await pay(booking.reference, { paymentToken: tokenSelect.value });
           stopCountdown();
@@ -71,12 +79,13 @@ function renderCheckout(booking, tierName) {
               el('p', {
                 textContent: `Reference: ${result.booking.reference} · Paid ${formatPrice(result.booking.amountCents)}`,
               }),
-              el('p', {}, [el('a', { href: '/', textContent: 'Browse more events' })]),
+              el('p', {}, [el('a', { href: '/tickets', textContent: 'View my tickets' })]),
             ]),
           );
           await loadEvent();
         } catch (error) {
           errorEl.textContent = error.message;
+          payButton.textContent = 'Pay now';
           if (expiresAtMs - Date.now() > 0) {
             payButton.disabled = false;
           }
@@ -115,7 +124,9 @@ function renderEvent(event) {
     el('p', { className: 'meta', textContent: formatDate(event.startsAt) }),
   );
 
+  const session = getSession();
   clear(tiersEl);
+
   for (const tier of event.tiers) {
     const seatsLeft = tier.capacity - tier.sold;
     const isSoldOut = seatsLeft <= 0;
@@ -146,12 +157,23 @@ function renderEvent(event) {
         onSubmit: async (submitEvent) => {
           submitEvent.preventDefault();
           errorEl.textContent = '';
+
+          if (!session) {
+            errorEl.append(
+              document.createTextNode('Please '),
+              el('a', { href: '/login', textContent: 'log in as an attendee' }),
+              document.createTextNode(' to book tickets.'),
+            );
+            return;
+          }
+
           const quantity = Number(qtyInput.value);
           if (!Number.isInteger(quantity) || quantity < 1 || quantity > maxQty) {
             errorEl.textContent = `Choose between 1 and ${maxQty} tickets.`;
             return;
           }
           bookButton.disabled = true;
+          bookButton.textContent = 'Reserving...';
           try {
             const { booking } = await createBooking({ tierId: tier.id, quantity });
             await loadEvent();
@@ -159,14 +181,11 @@ function renderEvent(event) {
           } catch (error) {
             errorEl.textContent = error.message;
             bookButton.disabled = false;
+            bookButton.textContent = 'Reserve tickets';
           }
         },
       },
-      [
-        el('label', { htmlFor: qtyId, textContent: 'Quantity' }),
-        qtyInput,
-        bookButton,
-      ],
+      [el('label', { htmlFor: qtyId, textContent: 'Quantity' }), qtyInput, bookButton],
     );
 
     const card = el('li', { className: 'tier' }, [
@@ -188,9 +207,10 @@ async function loadEvent() {
     statusEl.textContent = 'No event selected.';
     return;
   }
-  statusEl.textContent = '';
+  statusEl.textContent = 'Loading event...';
   try {
     const { event } = await getEvent(eventId);
+    statusEl.textContent = '';
     renderEvent(event);
   } catch (error) {
     clear(detailsEl);

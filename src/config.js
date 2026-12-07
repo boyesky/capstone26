@@ -9,3 +9,6 @@ if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65535) {
 
 const DEFAULT_DATABASE_PATH = fileURLToPath(new URL('../data/ticketing.db', import.meta.url));
 export const DATABASE_PATH = process.env.DATABASE_PATH || DEFAULT_DATABASE_PATH;
+
+export const TOKEN_SECRET = process.env.TOKEN_SECRET || 'dev-insecure-secret-set-TOKEN_SECRET';
+export const TOKEN_TTL_SECONDS = 60 * 60 * 24;

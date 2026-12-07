@@ -14,9 +14,9 @@ async function startTestServer(options) {
   };
 }
 
-async function requestJson(baseUrl, path, { method = 'GET', userId, body, rawBody } = {}) {
+async function requestJson(baseUrl, path, { method = 'GET', token, body, rawBody } = {}) {
   const headers = {};
-  if (userId) headers['x-user-id'] = userId;
+  if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined || rawBody !== undefined) headers['content-type'] = 'application/json';
 
   const response = await fetch(`${baseUrl}${path}`, {
@@ -28,12 +28,33 @@ async function requestJson(baseUrl, path, { method = 'GET', userId, body, rawBod
   return { status: response.status, payload };
 }
 
-describe('REST API (in-memory)', () => {
+describe('REST API (connected with auth)', () => {
   let server;
   let baseUrl;
+  let orgToken;
+  let otherOrgToken;
+  let attendeeToken;
 
   beforeEach(async () => {
-    ({ server, baseUrl } = await startTestServer());
+    ({ server, baseUrl } = await startTestServer({ tokenSecret: 'api-test-secret' }));
+
+    const org1 = await requestJson(baseUrl, '/api/auth/signup', {
+      method: 'POST',
+      body: { email: 'org1@example.com', password: 'password123', role: 'organizer' },
+    });
+    orgToken = org1.payload.token;
+
+    const org2 = await requestJson(baseUrl, '/api/auth/signup', {
+      method: 'POST',
+      body: { email: 'org2@example.com', password: 'password123', role: 'organizer' },
+    });
+    otherOrgToken = org2.payload.token;
+
+    const att1 = await requestJson(baseUrl, '/api/auth/signup', {
+      method: 'POST',
+      body: { email: 'att1@example.com', password: 'password123', role: 'attendee' },
+    });
+    attendeeToken = att1.payload.token;
   });
 
   afterEach(async () => {
@@ -41,7 +62,7 @@ describe('REST API (in-memory)', () => {
   });
 
   async function createPublishedEvent({
-    organizerId = 'org-1',
+    token = orgToken,
     title = 'Lagos Tech Meetup',
     city = 'Lagos',
     venue = 'Landmark Centre',
@@ -52,7 +73,7 @@ describe('REST API (in-memory)', () => {
   } = {}) {
     const created = await requestJson(baseUrl, '/api/events', {
       method: 'POST',
-      userId: organizerId,
+      token,
       body: { title, city, venue, startsAt },
     });
     assert.equal(created.status, 201);
@@ -60,14 +81,14 @@ describe('REST API (in-memory)', () => {
 
     const tiered = await requestJson(baseUrl, `/api/events/${event.id}/tiers`, {
       method: 'POST',
-      userId: organizerId,
+      token,
       body: { name: tierName, priceCents, capacity },
     });
     assert.equal(tiered.status, 201);
 
     const published = await requestJson(baseUrl, `/api/events/${event.id}/publish`, {
       method: 'POST',
-      userId: organizerId,
+      token,
     });
     assert.equal(published.status, 200);
 
@@ -78,7 +99,7 @@ describe('REST API (in-memory)', () => {
     it('creates a draft event that is hidden from the public list', async () => {
       const { status, payload } = await requestJson(baseUrl, '/api/events', {
         method: 'POST',
-        userId: 'org-1',
+        token: orgToken,
         body: {
           title: 'Abuja Jazz Night',
           city: 'Abuja',
@@ -103,7 +124,7 @@ describe('REST API (in-memory)', () => {
       ]) {
         const res = await requestJson(baseUrl, '/api/events', {
           method: 'POST',
-          userId: 'org-1',
+          token: orgToken,
           body: badBody,
         });
         assert.equal(res.status, 400);
@@ -111,7 +132,7 @@ describe('REST API (in-memory)', () => {
       }
     });
 
-    it('requires x-user-id header and rejects non-object JSON bodies', async () => {
+    it('requires bearer token and rejects non-object JSON bodies', async () => {
       const noAuth = await requestJson(baseUrl, '/api/events', {
         method: 'POST',
         body: { title: 'Show', city: 'Lagos', startsAt: '2026-12-05T17:00:00Z' },
@@ -121,7 +142,7 @@ describe('REST API (in-memory)', () => {
 
       const arrayBody = await requestJson(baseUrl, '/api/events', {
         method: 'POST',
-        userId: 'org-1',
+        token: orgToken,
         rawBody: '[]',
       });
       assert.equal(arrayBody.status, 400);
@@ -133,14 +154,14 @@ describe('REST API (in-memory)', () => {
     it('adds a tier with 0 sold and rejects invalid numbers or non-organizers', async () => {
       const created = await requestJson(baseUrl, '/api/events', {
         method: 'POST',
-        userId: 'org-1',
+        token: orgToken,
         body: { title: 'Show', city: 'Lagos', startsAt: '2026-12-05T17:00:00Z' },
       });
       const eventId = created.payload.event.id;
 
       const ok = await requestJson(baseUrl, `/api/events/${eventId}/tiers`, {
         method: 'POST',
-        userId: 'org-1',
+        token: orgToken,
         body: { name: 'VIP', priceCents: 100000, capacity: 25 },
       });
       assert.equal(ok.status, 201);
@@ -149,7 +170,7 @@ describe('REST API (in-memory)', () => {
 
       const badPrice = await requestJson(baseUrl, `/api/events/${eventId}/tiers`, {
         method: 'POST',
-        userId: 'org-1',
+        token: orgToken,
         body: { name: 'Bad', priceCents: 12.5, capacity: 10 },
       });
       assert.equal(badPrice.status, 400);
@@ -157,7 +178,7 @@ describe('REST API (in-memory)', () => {
 
       const forbidden = await requestJson(baseUrl, `/api/events/${eventId}/tiers`, {
         method: 'POST',
-        userId: 'org-2',
+        token: otherOrgToken,
         body: { name: 'Other', priceCents: 1000, capacity: 10 },
       });
       assert.equal(forbidden.status, 403);
@@ -165,7 +186,7 @@ describe('REST API (in-memory)', () => {
 
       const missing = await requestJson(baseUrl, '/api/events/missing-id/tiers', {
         method: 'POST',
-        userId: 'org-1',
+        token: orgToken,
         body: { name: 'VIP', priceCents: 1000, capacity: 10 },
       });
       assert.equal(missing.status, 404);
@@ -177,34 +198,34 @@ describe('REST API (in-memory)', () => {
     it('publishes and unpublishes an event, and rejects publishing with no tiers', async () => {
       const created = await requestJson(baseUrl, '/api/events', {
         method: 'POST',
-        userId: 'org-1',
+        token: orgToken,
         body: { title: 'Draft Event', city: 'Lagos', startsAt: '2026-12-05T17:00:00Z' },
       });
       const eventId = created.payload.event.id;
 
       const noTiers = await requestJson(baseUrl, `/api/events/${eventId}/publish`, {
         method: 'POST',
-        userId: 'org-1',
+        token: orgToken,
       });
       assert.equal(noTiers.status, 409);
       assert.equal(noTiers.payload.error.code, 'INVALID_STATE');
 
       await requestJson(baseUrl, `/api/events/${eventId}/tiers`, {
         method: 'POST',
-        userId: 'org-1',
+        token: orgToken,
         body: { name: 'General', priceCents: 5000, capacity: 10 },
       });
 
       const pub = await requestJson(baseUrl, `/api/events/${eventId}/publish`, {
         method: 'POST',
-        userId: 'org-1',
+        token: orgToken,
       });
       assert.equal(pub.status, 200);
       assert.equal(pub.payload.event.status, 'published');
 
       const unpub = await requestJson(baseUrl, `/api/events/${eventId}/unpublish`, {
         method: 'POST',
-        userId: 'org-1',
+        token: orgToken,
       });
       assert.equal(unpub.status, 200);
       assert.equal(unpub.payload.event.status, 'draft');
@@ -259,7 +280,7 @@ describe('REST API (in-memory)', () => {
 
       const booked = await requestJson(baseUrl, '/api/bookings', {
         method: 'POST',
-        userId: 'user-1',
+        token: attendeeToken,
         body: { tierId: tier.id, quantity: 2 },
       });
       assert.equal(booked.status, 201);
@@ -269,7 +290,7 @@ describe('REST API (in-memory)', () => {
 
       const soldOut = await requestJson(baseUrl, '/api/bookings', {
         method: 'POST',
-        userId: 'user-2',
+        token: attendeeToken,
         body: { tierId: tier.id, quantity: 2 },
       });
       assert.equal(soldOut.status, 409);
@@ -285,27 +306,27 @@ describe('REST API (in-memory)', () => {
       const { tier } = await createPublishedEvent({ priceCents: 4000, capacity: 5 });
       const booked = await requestJson(baseUrl, '/api/bookings', {
         method: 'POST',
-        userId: 'user-1',
+        token: attendeeToken,
         body: { tierId: tier.id, quantity: 2 },
       });
       const ref = booked.payload.booking.reference;
 
       const declined = await requestJson(baseUrl, `/api/bookings/${ref}/pay`, {
         method: 'POST',
-        userId: 'user-1',
+        token: attendeeToken,
         body: { paymentToken: 'tok_decline' },
       });
       assert.equal(declined.status, 402);
       assert.equal(declined.payload.error.code, 'PAYMENT_DECLINED');
 
       const stillPending = await requestJson(baseUrl, `/api/bookings/${ref}`, {
-        userId: 'user-1',
+        token: attendeeToken,
       });
       assert.equal(stillPending.payload.booking.status, 'pending');
 
       const paid = await requestJson(baseUrl, `/api/bookings/${ref}/pay`, {
         method: 'POST',
-        userId: 'user-1',
+        token: attendeeToken,
         body: { paymentToken: 'tok_valid' },
       });
       assert.equal(paid.status, 200);
@@ -313,33 +334,38 @@ describe('REST API (in-memory)', () => {
 
       const payTwice = await requestJson(baseUrl, `/api/bookings/${ref}/pay`, {
         method: 'POST',
-        userId: 'user-1',
+        token: attendeeToken,
         body: { paymentToken: 'tok_valid' },
       });
       assert.equal(payTwice.status, 409);
       assert.equal(payTwice.payload.error.code, 'INVALID_TRANSITION');
     });
 
-    it('forbids paying someone else’s booking and rejects paying a cancelled booking', async () => {
+    it('hides another attendee’s booking with NOT_FOUND and rejects paying a cancelled booking', async () => {
+      const att2 = await requestJson(baseUrl, '/api/auth/signup', {
+        method: 'POST',
+        body: { email: 'att2@example.com', password: 'password123', role: 'attendee' },
+      });
+
       const { event, tier } = await createPublishedEvent({ priceCents: 4000, capacity: 2 });
       const booked = await requestJson(baseUrl, '/api/bookings', {
         method: 'POST',
-        userId: 'user-1',
+        token: attendeeToken,
         body: { tierId: tier.id, quantity: 2 },
       });
       const ref = booked.payload.booking.reference;
 
-      const forbidden = await requestJson(baseUrl, `/api/bookings/${ref}/pay`, {
+      const otherPay = await requestJson(baseUrl, `/api/bookings/${ref}/pay`, {
         method: 'POST',
-        userId: 'user-2',
+        token: att2.payload.token,
         body: { paymentToken: 'tok_valid' },
       });
-      assert.equal(forbidden.status, 403);
-      assert.equal(forbidden.payload.error.code, 'FORBIDDEN');
+      assert.equal(otherPay.status, 404);
+      assert.equal(otherPay.payload.error.code, 'NOT_FOUND');
 
       const cancelled = await requestJson(baseUrl, `/api/bookings/${ref}/cancel`, {
         method: 'POST',
-        userId: 'user-1',
+        token: attendeeToken,
       });
       assert.equal(cancelled.status, 200);
       assert.equal(cancelled.payload.booking.status, 'cancelled');
@@ -349,7 +375,7 @@ describe('REST API (in-memory)', () => {
 
       const payCancelled = await requestJson(baseUrl, `/api/bookings/${ref}/pay`, {
         method: 'POST',
-        userId: 'user-1',
+        token: attendeeToken,
         body: { paymentToken: 'tok_valid' },
       });
       assert.equal(payCancelled.status, 409);
@@ -360,20 +386,20 @@ describe('REST API (in-memory)', () => {
       const { tier } = await createPublishedEvent({ priceCents: 4000, capacity: 2 });
       const booked = await requestJson(baseUrl, '/api/bookings', {
         method: 'POST',
-        userId: 'user-1',
+        token: attendeeToken,
         body: { tierId: tier.id, quantity: 1 },
       });
       const ref = booked.payload.booking.reference;
 
       await requestJson(baseUrl, `/api/bookings/${ref}/pay`, {
         method: 'POST',
-        userId: 'user-1',
+        token: attendeeToken,
         body: { paymentToken: 'tok_valid' },
       });
 
       const cancelPaid = await requestJson(baseUrl, `/api/bookings/${ref}/cancel`, {
         method: 'POST',
-        userId: 'user-1',
+        token: attendeeToken,
       });
       assert.equal(cancelPaid.status, 409);
       assert.equal(cancelPaid.payload.error.code, 'INVALID_STATE');

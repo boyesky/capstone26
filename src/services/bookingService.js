@@ -3,19 +3,18 @@ import { DomainError } from '../domain/errors.js';
 import { newId, referenceCode } from '../domain/ids.js';
 import { requireQuantity, requireText, soldOutError } from '../domain/validation.js';
 
-function requireUser(userId) {
+function requireUserId(userId) {
   if (typeof userId !== 'string' || !userId.trim()) {
-    throw new DomainError('UNAUTHENTICATED', 'x-user-id header is required');
+    throw new DomainError('UNAUTHENTICATED', 'Authentication required');
   }
   return userId.trim();
 }
 
 async function getOwnedBooking(repository, reference, userId) {
-  const actor = requireUser(userId);
+  const actor = requireUserId(userId);
   const booking = await repository.findBookingByReference(reference);
-  if (!booking) throw new DomainError('NOT_FOUND', 'Booking not found');
-  if (booking.userId !== actor) {
-    throw new DomainError('FORBIDDEN', 'You do not have access to this booking');
+  if (!booking || booking.userId !== actor) {
+    throw new DomainError('NOT_FOUND', 'Booking not found');
   }
   return booking;
 }
@@ -23,7 +22,7 @@ async function getOwnedBooking(repository, reference, userId) {
 export function createBookingService({ repository, paymentGateway }) {
   return {
     async bookTickets({ userId, tierId, quantity }) {
-      const actor = requireUser(userId);
+      const actor = requireUserId(userId);
       const validQuantity = requireQuantity(quantity);
 
       const tier = await repository.findTierById(tierId);
@@ -64,8 +63,8 @@ export function createBookingService({ repository, paymentGateway }) {
     },
 
     async payForBooking({ userId, reference, paymentToken }) {
-      const token = requireText(paymentToken, 'paymentToken');
       const booking = await getOwnedBooking(repository, reference, userId);
+      const token = requireText(paymentToken, 'paymentToken');
 
       assertTransition(booking.status, 'paid');
 
@@ -101,6 +100,25 @@ export function createBookingService({ repository, paymentGateway }) {
 
     async getBooking({ userId, reference }) {
       return getOwnedBooking(repository, reference, userId);
+    },
+
+    async listUserBookings(userId) {
+      const actor = requireUserId(userId);
+      const bookings = await repository.listBookingsByUser(actor);
+      return Promise.all(
+        bookings.map(async (booking) => {
+          const tier = await repository.findTierById(booking.tierId);
+          const event = tier ? await repository.findEventById(tier.eventId) : null;
+          return {
+            ...booking,
+            tierName: tier?.name ?? null,
+            eventId: event?.id ?? null,
+            eventTitle: event?.title ?? null,
+            eventCity: event?.city ?? null,
+            eventStartsAt: event?.startsAt ?? null,
+          };
+        }),
+      );
     },
   };
 }

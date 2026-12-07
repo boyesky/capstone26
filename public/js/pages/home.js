@@ -1,10 +1,13 @@
 import { listEvents } from '../api.js';
+import { renderNav } from '../session.js';
 import { clear, el, formatDate, formatPrice } from '../ui.js';
 
 const form = document.querySelector('#filters');
 const citySelect = document.querySelector('#city');
 const statusEl = document.querySelector('#status');
 const eventsList = document.querySelector('#events');
+
+renderNav();
 
 function renderEvents(events) {
   clear(eventsList);
@@ -47,10 +50,14 @@ function renderEvents(events) {
 }
 
 async function populateCities() {
-  const { events } = await listEvents();
-  const cities = [...new Set(events.map((event) => event.city))].sort((a, b) => a.localeCompare(b));
-  for (const city of cities) {
-    citySelect.appendChild(el('option', { value: city, textContent: city }));
+  try {
+    const { events } = await listEvents();
+    const cities = [...new Set(events.map((event) => event.city))].sort((a, b) => a.localeCompare(b));
+    for (const city of cities) {
+      citySelect.appendChild(el('option', { value: city, textContent: city }));
+    }
+  } catch {
+    // Error will be displayed by applyFilters.
   }
 }
 

@@ -3,15 +3,15 @@ import { searchEvents, summarizeEvent } from '../domain/eventSearch.js';
 import { newId } from '../domain/ids.js';
 import { requireDate, requireText, requireWholeNumber } from '../domain/validation.js';
 
-function requireUser(userId) {
+function requireUserId(userId) {
   if (typeof userId !== 'string' || !userId.trim()) {
-    throw new DomainError('UNAUTHENTICATED', 'x-user-id header is required');
+    throw new DomainError('UNAUTHENTICATED', 'Authentication required');
   }
   return userId.trim();
 }
 
 async function getOwnedEvent(repository, eventId, organizerId) {
-  const actor = requireUser(organizerId);
+  const actor = requireUserId(organizerId);
   const event = await repository.findEventById(eventId);
   if (!event) throw new DomainError('NOT_FOUND', 'Event not found');
   if (event.organizerId !== actor) {
@@ -23,7 +23,7 @@ async function getOwnedEvent(repository, eventId, organizerId) {
 export function createEventService({ repository }) {
   return {
     async createEvent({ organizerId, title, city, venue = '', startsAt }) {
-      const actor = requireUser(organizerId);
+      const actor = requireUserId(organizerId);
       const event = {
         id: newId(),
         organizerId: actor,
@@ -66,6 +66,17 @@ export function createEventService({ repository }) {
       }
       event.status = 'draft';
       return repository.updateEvent(event);
+    },
+
+    async listOrganizerEvents(organizerId) {
+      const actor = requireUserId(organizerId);
+      const events = await repository.listEventsByOrganizer(actor);
+      return Promise.all(
+        events.map(async (event) => ({
+          ...event,
+          tiers: await repository.listTiersByEvent(event.id),
+        })),
+      );
     },
 
     async getEvent({ eventId, viewerId }) {
