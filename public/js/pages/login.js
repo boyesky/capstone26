@@ -60,6 +60,7 @@ signupForm.addEventListener('submit', async (event) => {
       email: String(data.get('email') ?? ''),
       password: String(data.get('password') ?? ''),
       role: String(data.get('role') ?? 'attendee'),
+      staffSecret: String(data.get('staffSecret') ?? '') || undefined,
     });
     setSession(result);
     redirectAfterAuth(result.user);

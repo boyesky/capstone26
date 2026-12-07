@@ -1,11 +1,12 @@
 import { getToken } from './session.js';
 
 export class ApiError extends Error {
-  constructor(code, message, status) {
+  constructor(code, message, status, details) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
     this.status = status;
+    this.details = details;
   }
 }
 
@@ -29,16 +30,16 @@ async function request(path, { method = 'GET', body } = {}) {
   if (!response.ok) {
     const code = payload?.error?.code ?? 'REQUEST_FAILED';
     const message = payload?.error?.message ?? `Request failed (${response.status})`;
-    throw new ApiError(code, message, response.status);
+    throw new ApiError(code, message, response.status, payload?.error?.details);
   }
 
   return payload;
 }
 
-export function signup({ name, email, password, role }) {
+export function signup({ name, email, password, role, staffSecret }) {
   return request('/api/auth/signup', {
     method: 'POST',
-    body: { name, email, password, role },
+    body: { name, email, password, role, staffSecret },
   });
 }
 
@@ -124,5 +125,38 @@ export function pay(reference, { paymentToken }) {
 export function cancelBooking(reference) {
   return request(`/api/bookings/${encodeURIComponent(reference)}/cancel`, {
     method: 'POST',
+  });
+}
+
+export function getRefundPreview(reference) {
+  return request(`/api/bookings/${encodeURIComponent(reference)}/refund-preview`);
+}
+
+export function joinWaitlist({ tierId, quantity }) {
+  return request('/api/waitlist', {
+    method: 'POST',
+    body: { tierId, quantity },
+  });
+}
+
+export function listMyWaitlist() {
+  return request('/api/waitlist');
+}
+
+export function getWaitlistOffer(tierId) {
+  return request(`/api/waitlist/offer?tierId=${encodeURIComponent(tierId)}`);
+}
+
+export function acceptWaitlistOffer({ tierId, offerId } = {}) {
+  return request('/api/waitlist/accept', {
+    method: 'POST',
+    body: { tierId, offerId },
+  });
+}
+
+export function checkIn({ token, code, eventId } = {}) {
+  return request('/api/checkin', {
+    method: 'POST',
+    body: { token: token ?? code, eventId },
   });
 }

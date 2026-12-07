@@ -382,8 +382,13 @@ describe('REST API (connected with auth)', () => {
       assert.equal(payCancelled.payload.error.code, 'INVALID_TRANSITION');
     });
 
-    it('refuses to cancel a paid booking', async () => {
-      const { tier } = await createPublishedEvent({ priceCents: 4000, capacity: 2 });
+    it('cancels a paid booking with a refund (Build 8 supersedes the Build 7 refusal)', async () => {
+      // Far-future start so the real clock is always 7+ days before it: 100%.
+      const { event, tier } = await createPublishedEvent({
+        priceCents: 4000,
+        capacity: 2,
+        startsAt: '2030-01-01T17:00:00Z',
+      });
       const booked = await requestJson(baseUrl, '/api/bookings', {
         method: 'POST',
         token: attendeeToken,
@@ -401,8 +406,13 @@ describe('REST API (connected with auth)', () => {
         method: 'POST',
         token: attendeeToken,
       });
-      assert.equal(cancelPaid.status, 409);
-      assert.equal(cancelPaid.payload.error.code, 'INVALID_STATE');
+      assert.equal(cancelPaid.status, 200);
+      assert.equal(cancelPaid.payload.booking.status, 'refunded');
+      assert.equal(cancelPaid.payload.booking.refundCents, 4000);
+      assert.equal(cancelPaid.payload.refundCents, 4000);
+
+      const eventAfter = await requestJson(baseUrl, `/api/events/${event.id}`);
+      assert.equal(eventAfter.payload.event.tiers[0].sold, 0);
     });
   });
 });

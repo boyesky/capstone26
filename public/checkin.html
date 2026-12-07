@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Staff Check-in · Event Ticketing</title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/">Event Ticketing</a>
+    </header>
+    <main>
+      <h1>Staff check-in</h1>
+      <p id="status" role="status" class="status"></p>
+      <p id="error" role="alert" class="error"></p>
+      <p id="result" role="status" class="checkin-result"></p>
+
+      <form id="checkin-form" class="stack-form">
+        <div class="field">
+          <label for="eventId">Event ID (optional — limits checks to this event)</label>
+          <input id="eventId" name="eventId" type="text" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="code">Ticket code (scan or paste the QR contents)</label>
+          <textarea id="code" name="code" rows="3" required></textarea>
+        </div>
+        <div class="tier-form">
+          <button type="submit" class="primary" id="checkin-button">Check in</button>
+          <button type="button" id="scan-button">Scan with camera</button>
+        </div>
+      </form>
+
+      <video id="scanner-video" class="scanner-video" playsinline muted hidden></video>
+    </main>
+    <script type="module" src="/js/pages/checkin.js"></script>
+  </body>
+</html>

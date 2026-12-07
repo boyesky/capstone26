@@ -49,7 +49,9 @@ export function renderNav(headerEl = document.querySelector('.site-header'), onL
   if (session?.user?.role === 'organizer') {
     links.push(el('a', { href: '/organizer', textContent: 'Organizer' }));
   }
-  links.push(el('a', { href: '/docs', textContent: 'API docs' }));
+  if (session?.user?.role === 'staff') {
+    links.push(el('a', { href: '/checkin', textContent: 'Staff check-in' }));
+  }
 
   if (session) {
     links.push(

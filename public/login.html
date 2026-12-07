@@ -54,6 +54,10 @@
                 <option value="staff">Staff</option>
               </select>
             </div>
+            <div class="field">
+              <label for="signup-staff-secret">Staff creation secret (only for a new staff account, if the host requires one)</label>
+              <input id="signup-staff-secret" name="staffSecret" type="password" autocomplete="off" />
+            </div>
             <button id="signup-submit" type="submit" class="primary">Sign up</button>
             <p id="signup-error" role="alert" class="error"></p>
           </form>
