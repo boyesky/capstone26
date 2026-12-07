@@ -4,17 +4,24 @@ import { Router } from './http/router.js';
 import { registerApiRoutes } from './http/routes.js';
 import { createMockPaymentGateway } from './lib/mockPaymentGateway.js';
 import { createSqliteRepository } from './repositories/sqlite.js';
+import { registerAuthRoutes } from './routes/auth.js';
+import { createAuthService } from './services/authService.js';
 import { createBookingService } from './services/bookingService.js';
 import { createEventService } from './services/eventService.js';
-import { DATABASE_PATH, PORT } from './config.js';
+import { DATABASE_PATH, PORT, TOKEN_SECRET, TOKEN_TTL_SECONDS } from './config.js';
 
 export function createTicketingServer({
   repository = createSqliteRepository(),
   paymentGateway = createMockPaymentGateway(),
+  tokenSecret = TOKEN_SECRET,
+  tokenTtlSeconds = TOKEN_TTL_SECONDS,
 } = {}) {
+  const authService = createAuthService({ repository, tokenSecret, tokenTtlSeconds });
   const eventService = createEventService({ repository });
   const bookingService = createBookingService({ repository, paymentGateway });
-  const router = registerApiRoutes(new Router(), { eventService, bookingService });
+  const router = new Router();
+  registerAuthRoutes(router, { authService, tokenSecret });
+  registerApiRoutes(router, { eventService, bookingService, tokenSecret });
   return createAppServer({ router });
 }
 

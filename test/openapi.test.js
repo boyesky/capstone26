@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { OPENAPI_SPEC } from '../src/http/openapi.js';
 import { Router } from '../src/http/router.js';
 import { registerApiRoutes } from '../src/http/routes.js';
+import { registerAuthRoutes } from '../src/routes/auth.js';
 
 function collectRefs(node, refs = []) {
   if (Array.isArray(node)) {
@@ -15,10 +16,9 @@ function collectRefs(node, refs = []) {
 }
 
 describe('OpenAPI document', () => {
-  const router = registerApiRoutes(new Router(), {
-    eventService: {},
-    bookingService: {},
-  });
+  const router = new Router();
+  registerAuthRoutes(router, { authService: {} });
+  registerApiRoutes(router, { eventService: {}, bookingService: {} });
 
   it('documents only API routes that exist in the router', () => {
     for (const [openApiPath, methods] of Object.entries(OPENAPI_SPEC.paths)) {
@@ -30,15 +30,20 @@ describe('OpenAPI document', () => {
     }
   });
 
-  it('documents every Build 4 API route', () => {
+  it('documents every Build 7 API route', () => {
     const expectedRoutes = [
       ['get', '/health'],
+      ['post', '/api/auth/signup'],
+      ['post', '/api/auth/login'],
+      ['get', '/api/auth/me'],
       ['get', '/api/events'],
       ['post', '/api/events'],
+      ['get', '/api/organizer/events'],
       ['get', '/api/events/{id}'],
       ['post', '/api/events/{id}/tiers'],
       ['post', '/api/events/{id}/publish'],
       ['post', '/api/events/{id}/unpublish'],
+      ['get', '/api/bookings'],
       ['post', '/api/bookings'],
       ['get', '/api/bookings/{reference}'],
       ['post', '/api/bookings/{reference}/pay'],

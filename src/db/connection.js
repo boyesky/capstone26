@@ -16,5 +16,12 @@ export function openDatabase(databasePath = ':memory:') {
     db.exec('PRAGMA journal_mode = WAL;');
   }
   db.exec(SCHEMA_SQL);
+
+  // Migrate pre-Build 7 databases that lack password_hash on users.
+  const columns = db.prepare('PRAGMA table_info(users)').all();
+  if (!columns.some((col) => col.name === 'password_hash')) {
+    db.exec("ALTER TABLE users ADD COLUMN password_hash TEXT NOT NULL DEFAULT '';");
+  }
+
   return db;
 }

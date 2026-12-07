@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Event Details · Event Ticketing</title>
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/">Event Ticketing</a>
+    </header>
+    <main>
+      <p><a href="/">← Back to all events</a></p>
+      <p id="status" role="status" class="status"></p>
+      <section id="event-details"></section>
+      <section aria-labelledby="tiers-heading">
+        <h2 id="tiers-heading">Ticket tiers</h2>
+        <ul id="tiers" class="tier-list"></ul>
+      </section>
+      <section id="checkout" aria-live="polite"></section>
+    </main>
+    <script type="module" src="/js/pages/event.js"></script>
+  </body>
+</html>

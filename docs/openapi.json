@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Event Ticketing API",
-    "version": "0.1.0",
-    "description": "Build 4 in-memory REST API for events, ticket tiers, bookings, and mock payments."
+    "version": "0.2.0",
+    "description": "Build 7 REST API with authentication, roles, SQLite persistence, and atomic seat reservation."
   },
   "servers": [
     {
@@ -12,11 +12,11 @@
   ],
   "components": {
     "securitySchemes": {
-      "UserId": {
-        "type": "apiKey",
-        "in": "header",
-        "name": "x-user-id",
-        "description": "Temporary caller identifier until Build 7 authentication."
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "Bearer token returned by /api/auth/signup or /api/auth/login."
       }
     },
     "schemas": {
@@ -45,6 +45,53 @@
           }
         }
       },
+      "User": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "email",
+          "role"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "example": "Ada"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "example": "ada@example.com"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "attendee",
+              "organizer",
+              "staff"
+            ]
+          }
+        }
+      },
+      "AuthResponse": {
+        "type": "object",
+        "required": [
+          "user",
+          "token"
+        ],
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/User"
+          },
+          "token": {
+            "type": "string"
+          }
+        }
+      },
       "Event": {
         "type": "object",
         "required": [
@@ -63,7 +110,7 @@
           },
           "organizerId": {
             "type": "string",
-            "example": "org-1"
+            "format": "uuid"
           },
           "title": {
             "type": "string",
@@ -225,7 +272,7 @@
           },
           "userId": {
             "type": "string",
-            "example": "user-1"
+            "format": "uuid"
           },
           "tierId": {
             "type": "string",
@@ -293,6 +340,172 @@
         }
       }
     },
+    "/api/auth/signup": {
+      "post": {
+        "summary": "Create a new account and return a bearer token",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email",
+                  "password"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "example": "Ada"
+                  },
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "example": "ada@example.com"
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 8,
+                    "example": "secret123"
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "attendee",
+                      "organizer",
+                      "staff"
+                    ],
+                    "default": "attendee"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Account created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Email already taken",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "summary": "Log in and receive a bearer token",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email",
+                  "password"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "password": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Logged in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "summary": "Return the currently authenticated user",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authenticated user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "user"
+                  ],
+                  "properties": {
+                    "user": {
+                      "$ref": "#/components/schemas/User"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/events": {
       "get": {
         "summary": "Search, filter, and sort published events",
@@ -302,32 +515,28 @@
             "in": "query",
             "schema": {
               "type": "string"
-            },
-            "description": "Match title or venue (case-insensitive)"
+            }
           },
           {
             "name": "city",
             "in": "query",
             "schema": {
               "type": "string"
-            },
-            "description": "Exact city match (case-insensitive)"
+            }
           },
           {
             "name": "from",
             "in": "query",
             "schema": {
               "type": "string"
-            },
-            "description": "Start date/time (ISO)"
+            }
           },
           {
             "name": "to",
             "in": "query",
             "schema": {
               "type": "string"
-            },
-            "description": "End date/time (ISO; date-only includes whole day)"
+            }
           },
           {
             "name": "maxPriceCents",
@@ -393,10 +602,10 @@
         }
       },
       "post": {
-        "summary": "Create a draft event",
+        "summary": "Create a draft event (organizer only)",
         "security": [
           {
-            "UserId": []
+            "BearerAuth": []
           }
         ],
         "requestBody": {
@@ -412,21 +621,17 @@
                 ],
                 "properties": {
                   "title": {
-                    "type": "string",
-                    "example": "Lagos Jazz Night"
+                    "type": "string"
                   },
                   "city": {
-                    "type": "string",
-                    "example": "Lagos"
+                    "type": "string"
                   },
                   "venue": {
-                    "type": "string",
-                    "example": "Muson Centre"
+                    "type": "string"
                   },
                   "startsAt": {
                     "type": "string",
-                    "format": "date-time",
-                    "example": "2026-12-05T19:00:00Z"
+                    "format": "date-time"
                   }
                 }
               }
@@ -463,7 +668,70 @@
             }
           },
           "401": {
-            "description": "Missing x-user-id header",
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Organizer role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/organizer/events": {
+      "get": {
+        "summary": "List all events owned by the signed-in organizer",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Organizer events with tiers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "events"
+                  ],
+                  "properties": {
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EventWithTiers"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Organizer role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -508,7 +776,7 @@
             }
           },
           "404": {
-            "description": "Event not found (or draft hidden from non-organizer)",
+            "description": "Event not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -522,10 +790,10 @@
     },
     "/api/events/{id}/tiers": {
       "post": {
-        "summary": "Add a ticket tier to an event",
+        "summary": "Add a ticket tier to an event (owning organizer only)",
         "security": [
           {
-            "UserId": []
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -551,18 +819,15 @@
                 ],
                 "properties": {
                   "name": {
-                    "type": "string",
-                    "example": "General"
+                    "type": "string"
                   },
                   "priceCents": {
                     "type": "integer",
-                    "minimum": 0,
-                    "example": 500000
+                    "minimum": 0
                   },
                   "capacity": {
                     "type": "integer",
-                    "minimum": 1,
-                    "example": 100
+                    "minimum": 1
                   }
                 }
               }
@@ -599,7 +864,7 @@
             }
           },
           "401": {
-            "description": "Missing x-user-id header",
+            "description": "Missing or invalid token",
             "content": {
               "application/json": {
                 "schema": {
@@ -633,10 +898,10 @@
     },
     "/api/events/{id}/publish": {
       "post": {
-        "summary": "Publish an event",
+        "summary": "Publish an event (owning organizer only)",
         "security": [
           {
-            "UserId": []
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -669,7 +934,7 @@
             }
           },
           "401": {
-            "description": "Missing x-user-id header",
+            "description": "Missing or invalid token",
             "content": {
               "application/json": {
                 "schema": {
@@ -713,10 +978,10 @@
     },
     "/api/events/{id}/unpublish": {
       "post": {
-        "summary": "Unpublish an event back to draft",
+        "summary": "Unpublish an event back to draft (owning organizer only)",
         "security": [
           {
-            "UserId": []
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -749,7 +1014,7 @@
             }
           },
           "401": {
-            "description": "Missing x-user-id header",
+            "description": "Missing or invalid token",
             "content": {
               "application/json": {
                 "schema": {
@@ -792,11 +1057,62 @@
       }
     },
     "/api/bookings": {
-      "post": {
-        "summary": "Book tickets from a published event tier",
+      "get": {
+        "summary": "List bookings belonging to the signed-in attendee",
         "security": [
           {
-            "UserId": []
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attendee bookings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "bookings"
+                  ],
+                  "properties": {
+                    "bookings": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Booking"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Attendee role required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Book tickets from a published event tier (attendee only)",
+        "security": [
+          {
+            "BearerAuth": []
           }
         ],
         "requestBody": {
@@ -817,8 +1133,7 @@
                   "quantity": {
                     "type": "integer",
                     "minimum": 1,
-                    "maximum": 10,
-                    "example": 2
+                    "maximum": 10
                   }
                 }
               }
@@ -855,7 +1170,17 @@
             }
           },
           "401": {
-            "description": "Missing x-user-id header",
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Attendee role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -889,10 +1214,10 @@
     },
     "/api/bookings/{reference}": {
       "get": {
-        "summary": "Get a booking by its reference code",
+        "summary": "Get a booking by its reference code (owner only)",
         "security": [
           {
-            "UserId": []
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -925,7 +1250,7 @@
             }
           },
           "401": {
-            "description": "Missing x-user-id header",
+            "description": "Missing or invalid token",
             "content": {
               "application/json": {
                 "schema": {
@@ -935,7 +1260,7 @@
             }
           },
           "403": {
-            "description": "Caller does not own this booking",
+            "description": "Attendee role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -959,10 +1284,10 @@
     },
     "/api/bookings/{reference}/pay": {
       "post": {
-        "summary": "Pay for a pending booking via mock payment gateway",
+        "summary": "Pay for a pending booking via mock payment gateway (owner only)",
         "security": [
           {
-            "UserId": []
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -1024,7 +1349,7 @@
             }
           },
           "401": {
-            "description": "Missing x-user-id header",
+            "description": "Missing or invalid token",
             "content": {
               "application/json": {
                 "schema": {
@@ -1034,7 +1359,7 @@
             }
           },
           "402": {
-            "description": "Payment declined (booking stays pending)",
+            "description": "Payment declined",
             "content": {
               "application/json": {
                 "schema": {
@@ -1044,7 +1369,7 @@
             }
           },
           "403": {
-            "description": "Caller does not own this booking",
+            "description": "Attendee role required",
             "content": {
               "application/json": {
                 "schema": {
@@ -1064,7 +1389,7 @@
             }
           },
           "409": {
-            "description": "Invalid state transition (e.g. already paid or cancelled)",
+            "description": "Invalid state transition",
             "content": {
               "application/json": {
                 "schema": {
@@ -1078,10 +1403,10 @@
     },
     "/api/bookings/{reference}/cancel": {
       "post": {
-        "summary": "Cancel an unpaid (pending) booking and release its seats",
+        "summary": "Cancel an unpaid (pending) booking (owner only)",
         "security": [
           {
-            "UserId": []
+            "BearerAuth": []
           }
         ],
         "parameters": [
@@ -1114,7 +1439,7 @@
             }
           },
           "401": {
-            "description": "Missing x-user-id header",
+            "description": "Missing or invalid token",
             "content": {
               "application/json": {
                 "schema": {
@@ -1124,7 +1449,7 @@
             }
           },
           "403": {
-            "description": "Caller does not own this booking",
+            "description": "Attendee role required",
             "content": {
               "application/json": {
                 "schema": {
