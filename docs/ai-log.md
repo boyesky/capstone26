@@ -57,9 +57,9 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 - **What came back:** Created/updated all frontend HTML and JS modules (reusing existing `public/css/styles.css`) plus `test/frontendApi.test.js`. `npm test` passed (`120/120` tests across `30` suites) and confirmed zero `innerHTML` or `fetch(` usage under `public/`.
 - **What was wrong (or "nothing"):** Nothing in the implementation or tests; added a client-side `expiresAt` (10-minute seat hold) in `mockData`/`api.js` for the checkout countdown since expiry is not implemented on the backend until Build 8, and used `/event?id=...` links relying on `app.js` resolving extensionless `.html` paths.
 
-## Build 8
+## Build 7
 
-### Prompt: Build 8 prompt (docs/build-8.md)
+### Prompt 1: Build 7 prompt (docs/build-7.md)
 
 - **What I asked:** Build 8 end to end: a controllable clock (`src/lib/clock.js`), the pure refund policy (`calculateRefund`: 100% at 7+ days, 50% at 2+, else 0, `Math.floor` cents, `EVENT_STARTED` after the start), cancelling paid bookings through the state machine + mock-gateway refund with seats released exactly once via compare-and-set, `seatService`/`waitlistService` with timed FIFO offers that really hold the seats (`POST /api/waitlist`, `NOT_SOLD_OUT`/`ALREADY_ON_WAITLIST`, accept with `OFFER_EXPIRED`), a maintenance job (`src/jobs/maintenance.js`, called directly by tests, run by the server on `setInterval`) expiring unpaid holds, the UI (refund amount before confirm, "Join waitlist", offer countdown + Accept), and tests for every boundary.
 - **What came back:** All of the above, plus a persisted `waitlist_entries` table (with a migration for pre-Build 8 databases), `refundCents`/`expiresAt` on bookings, `compareAndSetBookingStatus`/`compareAndSetWaitlistStatus` in both repositories, `GET /api/bookings/:reference/refund-preview`, the gateway's new `refund()`, OpenAPI updates, and `test/build8.test.js` (plus client tests in `test/frontendApi.test.js`). Full suite: 157/157 passing at the time of writing (see the last run).
