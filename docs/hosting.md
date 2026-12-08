@@ -55,6 +55,53 @@ first staff bootstrap works without `STAFF_CREATION_SECRET`), `npm start`.
   it's harmless in local development), the CSP, `nosniff`, and
   `Referrer-Policy` on every response.
 
+## Vercel specifically
+
+**Why you might see `500 FUNCTION_INVOCATION_FAILED`:** Vercel does not run
+`npm start`; it invokes a serverless function per request. Without a
+function entry point, without the secrets set in the Vercel dashboard
+(your local `.env` is git-ignored and is *never uploaded* — Vercel builds
+from git), or with the default `data/ticketing.db` path on its read-only
+filesystem, that function crashes on its first request and Vercel reports
+exactly this error (the `lhr1::…` suffix is just the region/request id).
+
+The repo now ships the adapter for this:
+
+- `api/index.js` — builds the ticketing app once per warm instance and
+  hands each request to it. It deliberately uses the **in-memory**
+  repository and never imports `node:sqlite`: if the project's Node
+  version (Project → Settings → Node.js Version — use 22.x) lacks
+  `node:sqlite`, or needs the `--experimental-sqlite` flag that serverless
+  runtimes don't apply, a static import fails at *load* time and every
+  invocation returns `FUNCTION_INVOCATION_FAILED` before any `try/catch`
+  can run. Avoiding the import removes that failure class entirely.
+- `vercel.json` — `cleanUrls` for extensionless pages, `buildCommand: null`
+  (there is no build step; this stops a framework preset from looking for a
+  missing `npm run build`), plus a catch-all rewrite to the function for
+  everything that isn't a static file in `public/`.
+- If the secrets below are missing, requests now return a readable
+  `500 SERVER_NOT_CONFIGURED` JSON naming the problem (check
+  Vercel → Deployments → function logs) instead of crashing the invocation.
+
+**You must do this in the Vercel dashboard** (Project → Settings →
+Environment Variables), then redeploy:
+
+| Variable | Value |
+|---|---|
+| `TOKEN_SECRET` | long random string (required, or the function fails to initialise) |
+| `TICKET_TOKEN_SECRET` | a *different* long random string (required for QR codes) |
+| `STAFF_CREATION_SECRET` | long random string (recommended — gates staff signup) |
+| `TRUST_PROXY` | `true` (Vercel's edge sets `X-Forwarded-For` itself) |
+
+**Persistence caveat:** on Vercel the data lives in memory inside the warm
+function instance, which can vanish on a cold start and can differ between
+concurrent instances — signups/bookings can disappear mid-demo if Vercel
+moves you to a fresh instance. That's acceptable for a class demo shared
+around a classroom exercise. For data that must survive, use the
+long-running single-instance deployment described above (or move the
+repository to an external database). `DATABASE_PATH` is ignored by the
+Vercel adapter.
+
 ## Known limitations (accepted for a capstone demo)
 
 - Organizer self-signup is open (anyone can become an organizer and publish

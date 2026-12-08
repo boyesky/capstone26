@@ -1,17 +1,6 @@
 import { pathToFileURL } from 'node:url';
-import { createMaintenanceJob } from './jobs/maintenance.js';
-import { createAppServer } from './http/app.js';
-import { Router } from './http/router.js';
-import { registerApiRoutes } from './http/routes.js';
-import { createMockPaymentGateway } from './lib/mockPaymentGateway.js';
+import { createTicketingApp, requireTokenSecret } from './http/createTicketingApp.js';
 import { createSqliteRepository } from './repositories/sqlite.js';
-import { registerAuthRoutes } from './routes/auth.js';
-import { createAuthService } from './services/authService.js';
-import { createBookingService } from './services/bookingService.js';
-import { createCheckinService } from './services/checkinService.js';
-import { createEventService } from './services/eventService.js';
-import { createSeatService } from './services/seatService.js';
-import { createWaitlistService } from './services/waitlistService.js';
 import {
   DATABASE_PATH,
   HOLD_DURATION_MS,
@@ -24,18 +13,9 @@ import {
   TOKEN_TTL_SECONDS,
 } from './config.js';
 
-function requireTokenSecret(tokenSecret) {
-  if (!tokenSecret) {
-    throw new Error(
-      'TOKEN_SECRET is required: set a long random TOKEN_SECRET environment variable (see .env.example / docs/hosting.md) — there is intentionally no default',
-    );
-  }
-  return tokenSecret;
-}
-
 export function createTicketingServer({
   repository = createSqliteRepository(),
-  paymentGateway = createMockPaymentGateway(),
+  paymentGateway,
   tokenSecret = TOKEN_SECRET,
   tokenTtlSeconds = TOKEN_TTL_SECONDS,
   clock,
@@ -47,62 +27,26 @@ export function createTicketingServer({
   checkinRateLimiter,
   staffSignupSecret = STAFF_CREATION_SECRET,
 } = {}) {
-  requireTokenSecret(tokenSecret);
-  const authService = createAuthService({ repository, tokenSecret, tokenTtlSeconds, staffSignupSecret });
-  const eventService = createEventService({ repository });
-  const waitlistService = createWaitlistService({
+  const app = createTicketingApp({
     repository,
+    paymentGateway,
+    tokenSecret,
+    tokenTtlSeconds,
     clock,
     holdDurationMs,
     offerDurationMs,
-  });
-  const seatService = createSeatService({ repository, clock, waitlistService });
-  const bookingService = createBookingService({
-    repository,
-    paymentGateway,
-    clock,
-    waitlistService,
-    seatService,
-    holdDurationMs,
     ticketTokenSecret,
-  });
-  const checkinService = createCheckinService({ repository, clock, ticketTokenSecret });
-  const maintenanceJob = createMaintenanceJob({
-    repository,
-    clock,
-    holdDurationMs,
-    waitlistService,
-    seatService,
-  });
-
-  const router = new Router();
-  registerAuthRoutes(router, { authService, tokenSecret, loginRateLimiter, clock });
-  registerApiRoutes(router, {
-    eventService,
-    bookingService,
-    waitlistService,
-    seatService,
-    checkinService,
+    loginRateLimiter,
     checkinRateLimiter,
-    tokenSecret,
-    clock,
+    staffSignupSecret,
   });
-  const server = createAppServer({ router });
-
-  // Exposed for tests/scripts that want to drive the job or services directly.
-  server.bookingService = bookingService;
-  server.waitlistService = waitlistService;
-  server.seatService = seatService;
-  server.checkinService = checkinService;
-  server.maintenanceJob = maintenanceJob;
-  server.repository = repository;
 
   if (maintenanceIntervalMs) {
-    maintenanceJob.start(maintenanceIntervalMs);
-    server.on('close', () => maintenanceJob.stop());
+    app.maintenanceJob.start(maintenanceIntervalMs);
+    app.server.on('close', () => app.maintenanceJob.stop());
   }
 
-  return server;
+  return app.server;
 }
 
 export function startServer(port = PORT, databasePath = DATABASE_PATH, options = {}) {
